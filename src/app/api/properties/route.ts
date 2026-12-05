@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAdminAuthorized } from "@/lib/admin-auth";
-import { encryptSecret } from "@/lib/crypto";
+import { encryptSecret, unsealJson } from "@/lib/crypto";
 import { readStore, toPublicProperty, writeStore } from "@/lib/storage";
 import type { DatasetKey, PropertyConfig } from "@/types/pms";
 
@@ -11,19 +11,6 @@ const ALL_DATASETS: DatasetKey[] = [
   "chargesdb",
   "shift_activations",
 ];
-
-export async function GET(req: NextRequest) {
-  const { store, health } = await readStore();
-  const enabledOnly = req.nextUrl.searchParams.get("enabledOnly") === "1";
-  const list = enabledOnly
-    ? store.properties.filter((p) => p.enabled)
-    : store.properties;
-
-  return NextResponse.json({
-    properties: list.map(toPublicProperty),
-    health,
-  });
-}
 
 function extractCleanPid(raw: string): string {
   const trimmed = raw.trim();
@@ -38,13 +25,30 @@ function extractCleanPid(raw: string): string {
   return trimmed;
 }
 
+export async function GET(req: NextRequest) {
+  const { store, health } = await readStore();
+  const enabledOnly = req.nextUrl.searchParams.get("enabledOnly") === "1";
+  const list = enabledOnly
+    ? store.properties.filter((p) => p.enabled)
+    : store.properties;
+
+  return NextResponse.json({
+    properties: list.map((p) => toPublicProperty(p)),
+    health,
+  });
+}
+
 export async function POST(req: NextRequest) {
   if (!isAdminAuthorized(req)) {
-    return NextResponse.json({ error: "Invalid or missing admin passcode" }, { status: 401 });
+    return NextResponse.json(
+      { error: "Invalid or missing admin passcode" },
+      { status: 401 }
+    );
   }
 
   const body = (await req.json()) as Partial<PropertyConfig> & {
     password?: string;
+    sealedToken?: string;
   };
 
   if (!body.name?.trim() || !body.pid?.trim() || !body.username?.trim()) {
@@ -55,13 +59,16 @@ export async function POST(req: NextRequest) {
   }
 
   const cleanPid = extractCleanPid(body.pid);
-
   const { store } = await readStore();
   const now = new Date().toISOString();
   const existingIdx = body.id
     ? store.properties.findIndex((p) => p.id === body.id)
     : -1;
-  const existing = existingIdx >= 0 ? store.properties[existingIdx] : undefined;
+  const existingFromStore = existingIdx >= 0 ? store.properties[existingIdx] : undefined;
+  const existingFromSealed = body.sealedToken
+    ? unsealJson<PropertyConfig>(body.sealedToken)
+    : null;
+  const existing = existingFromStore ?? existingFromSealed ?? undefined;
 
   const passwordEncrypted = body.password?.trim()
     ? encryptSecret(body.password.trim())
@@ -109,7 +116,10 @@ export async function POST(req: NextRequest) {
   });
 
   return NextResponse.json({
-    property: toPublicProperty(nextProp),
+    property: toPublicProperty(nextProp, {
+      includeSealed: true,
+      source: health.persistent ? "local" : "browser",
+    }),
     health,
   });
 }

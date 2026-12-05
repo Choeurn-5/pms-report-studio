@@ -1,16 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAdminAuthorized } from "@/lib/admin-auth";
-import { decryptSecret } from "@/lib/crypto";
+import { decryptSecret, unsealJson } from "@/lib/crypto";
 import { testInnGeniusConnection } from "@/lib/inngenius";
 import { readStore } from "@/lib/storage";
+import type { PropertyConfig } from "@/types/pms";
 
 export async function POST(req: NextRequest) {
   if (!isAdminAuthorized(req)) {
-    return NextResponse.json({ error: "Invalid or missing admin passcode" }, { status: 401 });
+    return NextResponse.json(
+      { error: "Invalid or missing admin passcode" },
+      { status: 401 }
+    );
   }
 
   const body = (await req.json()) as {
     propertyId?: string;
+    sealedToken?: string;
     baseUrl?: string;
     pid?: string;
     username?: string;
@@ -30,21 +35,30 @@ export async function POST(req: NextRequest) {
   let username = body.username || "";
   let password = body.password || "";
 
+  let found: PropertyConfig | undefined;
   if (body.propertyId) {
     const { store } = await readStore();
-    const found = store.properties.find((p) => p.id === body.propertyId);
-    if (!found) {
-      return NextResponse.json({ error: "Property not found" }, { status: 404 });
-    }
+    found = store.properties.find((p) => p.id === body.propertyId);
+  }
+  if (!found && body.sealedToken) {
+    found = unsealJson<PropertyConfig>(body.sealedToken) ?? undefined;
+  }
+
+  if (found) {
     baseUrl = body.baseUrl || found.baseUrl;
-    pid = body.pid || found.pid;
-    username = body.username || found.username;
+    pid = pid || found.pid;
+    username = username || found.username;
     password = password || decryptSecret(found.passwordEncrypted);
   }
 
   if (!pid || !username || !password) {
     return NextResponse.json(
-      { ok: false, latencyMs: 0, sampleCount: 0, error: "Missing PID, username, or password" },
+      {
+        ok: false,
+        latencyMs: 0,
+        sampleCount: 0,
+        error: "Missing PID, username, or password",
+      },
       { status: 400 }
     );
   }

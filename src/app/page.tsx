@@ -4,7 +4,12 @@ import { ReportWorkspace } from "@/components/ReportWorkspace";
 async function StudioEntry({
   searchParams,
 }: {
-  searchParams: Promise<{ property?: string; report?: string }>;
+  searchParams: Promise<{
+    property?: string;
+    report?: string;
+    p?: string;
+    r?: string;
+  }>;
 }) {
   const params = await searchParams;
   return (
@@ -12,6 +17,8 @@ async function StudioEntry({
       mode="studio"
       initialPropertyId={params.property}
       initialTemplateId={params.report}
+      initialPropertyToken={params.p}
+      initialEncodedReport={params.r}
     />
   );
 }
@@ -19,7 +26,12 @@ async function StudioEntry({
 export default function HomePage({
   searchParams,
 }: {
-  searchParams: Promise<{ property?: string; report?: string }>;
+  searchParams: Promise<{
+    property?: string;
+    report?: string;
+    p?: string;
+    r?: string;
+  }>;
 }) {
   return (
     <Suspense

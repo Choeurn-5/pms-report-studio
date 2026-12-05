@@ -16,12 +16,24 @@ import {
   Loader2,
   Plus,
   Server,
+  Share2,
   Trash2,
   Upload,
   X,
   XCircle,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import {
+  encodeShareTemplate,
+  loadBrowserProperties,
+  loadBrowserTemplates,
+  mergeProperties,
+  mergeTemplates,
+  removeBrowserProperty,
+  removeBrowserTemplate,
+  saveBrowserProperty,
+  saveBrowserTemplate,
+} from "@/lib/client-store";
 import { RAW_DATASET_LIST } from "@/lib/datasets";
 import type {
   DatasetKey,
@@ -47,6 +59,7 @@ interface PropertyDraft {
   enabledDatasets: DatasetKey[];
   notes: string;
   hasPassword?: boolean;
+  sealedToken?: string;
 }
 
 const EMPTY_DRAFT: PropertyDraft = {
@@ -117,9 +130,17 @@ export function AdminConsole() {
       ]);
       const propJson = await propRes.json();
       const tplJson = await tplRes.json();
-      setProperties(propJson.properties ?? []);
+      const mergedProps = mergeProperties(
+        propJson.properties ?? [],
+        loadBrowserProperties()
+      );
+      const mergedTpls = mergeTemplates(
+        tplJson.templates ?? [],
+        loadBrowserTemplates()
+      );
+      setProperties(mergedProps);
       setHealth(propJson.health ?? null);
-      setTemplates(tplJson.templates ?? []);
+      setTemplates(mergedTpls);
     } catch (err) {
       setErrorBanner(
         err instanceof Error ? err.message : "Failed to load admin configuration"
@@ -175,6 +196,7 @@ export function AdminConsole() {
       enabledDatasets: p.enabledDatasets,
       notes: p.notes || "",
       hasPassword: p.hasPassword,
+      sealedToken: p.sealedToken,
     });
     setTestResult(null);
     setModalOpen(true);
@@ -189,6 +211,7 @@ export function AdminConsole() {
         headers: authHeaders(),
         body: JSON.stringify({
           propertyId: draft.id,
+          sealedToken: draft.sealedToken,
           baseUrl: draft.baseUrl,
           pid: draft.pid,
           username: draft.username,
@@ -240,6 +263,7 @@ export function AdminConsole() {
         }));
       }
       if (data.health) setHealth(data.health as StorageHealth);
+      saveBrowserProperty(savedProp);
       setProperties((prev) => {
         const idx = prev.findIndex((p) => p.id === savedProp.id);
         if (idx >= 0) {
@@ -250,9 +274,6 @@ export function AdminConsole() {
         return [...prev, savedProp];
       });
       setModalOpen(false);
-      if (data.health?.persistent) {
-        await loadAll();
-      }
       showToast(`Saved property "${savedProp.name}"`);
     } catch (err) {
       setTestResult({
@@ -271,7 +292,8 @@ export function AdminConsole() {
       headers: authHeaders(),
     });
     if (res.ok) {
-      await loadAll();
+      removeBrowserProperty(prop.id);
+      setProperties((prev) => prev.filter((p) => p.id !== prop.id));
       showToast(`Deleted "${prop.name}"`);
     } else {
       const d = await res.json();
@@ -288,7 +310,10 @@ export function AdminConsole() {
       const res = await fetch("/api/properties/test", {
         method: "POST",
         headers: authHeaders(),
-        body: JSON.stringify({ propertyId: prop.id }),
+        body: JSON.stringify({
+          propertyId: prop.id,
+          sealedToken: prop.sealedToken,
+        }),
       });
       const data = await res.json();
       setCardTestStatus((prev) => ({
@@ -310,15 +335,19 @@ export function AdminConsole() {
   };
 
   const toggleTemplateVisibility = async (tpl: ReportTemplate) => {
+    const updated: ReportTemplate = { ...tpl, clientVisible: !tpl.clientVisible };
     const res = await fetch("/api/templates", {
       method: "POST",
       headers: authHeaders(),
-      body: JSON.stringify({ ...tpl, clientVisible: !tpl.clientVisible }),
+      body: JSON.stringify(updated),
     });
     if (res.ok) {
-      await loadAll();
+      const data = await res.json();
+      const saved = (data.template as ReportTemplate) || updated;
+      saveBrowserTemplate(saved);
+      setTemplates((prev) => prev.map((t) => (t.id === saved.id ? saved : t)));
       showToast(
-        `${tpl.name} is now ${!tpl.clientVisible ? "visible" : "hidden"} in Client Portal`
+        `${saved.name} is now ${saved.clientVisible ? "visible" : "hidden"} in Client Portal`
       );
     } else {
       const d = await res.json();
@@ -338,7 +367,10 @@ export function AdminConsole() {
       }),
     });
     if (res.ok) {
-      await loadAll();
+      const data = await res.json();
+      const saved = data.template as ReportTemplate;
+      saveBrowserTemplate(saved);
+      setTemplates((prev) => [saved, ...prev]);
       showToast(`Duplicated "${tpl.name}"`);
     }
   };
@@ -350,9 +382,28 @@ export function AdminConsole() {
       headers: authHeaders(),
     });
     if (res.ok) {
-      await loadAll();
+      removeBrowserTemplate(tpl.id);
+      setTemplates((prev) => prev.filter((t) => t.id !== tpl.id));
       showToast(`Deleted "${tpl.name}"`);
     }
+  };
+
+  const copyPropertyClientLink = async (prop: PublicPropertyConfig) => {
+    const url = new URL(window.location.origin + "/portal");
+    if (prop.sealedToken) {
+      url.searchParams.set("p", prop.sealedToken);
+    } else {
+      url.searchParams.set("property", prop.id);
+    }
+    await navigator.clipboard.writeText(url.toString());
+    showToast(`Copied Client Portal link for "${prop.name}"`);
+  };
+
+  const copyTemplateLink = async (tpl: ReportTemplate) => {
+    const url = new URL(window.location.origin + "/portal");
+    url.searchParams.set("r", encodeShareTemplate(tpl));
+    await navigator.clipboard.writeText(url.toString());
+    showToast(`Copied direct report link for "${tpl.name}"`);
   };
 
   const downloadBackup = async () => {
@@ -477,17 +528,17 @@ export function AdminConsole() {
         {health && !health.persistent && (
           <div
             role="status"
-            className="rounded-xl border border-[var(--warning)]/40 bg-[var(--warning)]/10 px-4 py-3 text-xs text-[var(--text-primary)] space-y-1"
+            className="rounded-xl border border-[var(--accent)]/35 bg-[var(--accent-soft)]/50 px-4 py-3 text-xs text-[var(--text-primary)] space-y-1"
           >
-            <div className="font-semibold text-[var(--warning)]">
-              Temporary Serverless Storage Active ({health.mode})
+            <div className="font-semibold text-[var(--accent)]">
+              Zero-Database Stateless Mode Active
             </div>
             <p className="text-[var(--text-secondary)]">
-              On Vercel without a KV store, properties added here only live in temporary
-              container memory and can disappear between requests. Connect{" "}
-              <strong>Upstash Redis / Vercel KV</strong> (<code>KV_REST_API_URL</code> +{" "}
-              <code>KV_REST_API_TOKEN</code>) or set <code>PMS_PROPERTIES_JSON</code> in
-              Vercel Environment Variables so added hotels persist permanently.
+              Hotels & custom reports you save here are encrypted with{" "}
+              <code>STUDIO_SECRET</code> and saved in your browser automatically. Use{" "}
+              <strong>Share Link</strong> on any hotel card to send a client their own
+              live portal link, or click <strong>Copy PMS_PROPERTIES_JSON</strong> under{" "}
+              <em>Vercel & Storage</em> to publish all hotels globally via Vercel Env.
             </p>
           </div>
         )}
@@ -636,12 +687,25 @@ export function AdminConsole() {
                         </button>
                       </div>
 
-                      <Link
-                        href={`/portal?property=${prop.id}`}
-                        className="text-[11px] font-medium text-[var(--accent)] inline-flex items-center gap-1 hover:underline"
-                      >
-                        Portal <ExternalLink className="h-3 w-3" />
-                      </Link>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => copyPropertyClientLink(prop)}
+                          className="h-7 px-2 rounded-md border border-[var(--border-subtle)] hover:bg-[var(--bg-elevated)] text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Share2 className="h-3 w-3" /> Client Link
+                        </button>
+                        <Link
+                          href={
+                            prop.sealedToken
+                              ? `/portal?p=${encodeURIComponent(prop.sealedToken)}`
+                              : `/portal?property=${prop.id}`
+                          }
+                          className="text-[11px] font-medium text-[var(--accent)] inline-flex items-center gap-1 hover:underline"
+                        >
+                          Portal <ExternalLink className="h-3 w-3" />
+                        </Link>
+                      </div>
                     </div>
                   </article>
                 );
@@ -712,6 +776,13 @@ export function AdminConsole() {
                       </button>
                       <button
                         type="button"
+                        onClick={() => copyTemplateLink(tpl)}
+                        className="h-7 px-2.5 rounded-md border border-[var(--border-strong)] hover:bg-[var(--bg-elevated)] inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Share2 className="h-3 w-3" /> Share
+                      </button>
+                      <button
+                        type="button"
                         aria-label={`Delete ${tpl.name}`}
                         onClick={() => deleteTemplate(tpl)}
                         className="h-7 px-2 rounded-md border border-[var(--border-subtle)] text-[var(--danger)] hover:bg-[var(--bg-elevated)] cursor-pointer"
@@ -746,13 +817,13 @@ export function AdminConsole() {
                   </strong>
                 </div>
                 <div className="flex items-center justify-between rounded-lg bg-[var(--bg-elevated)] px-3 py-2">
-                  <span>Durable Across Serverless Restarts</span>
+                  <span>Server File Persistence</span>
                   <strong
                     className={
-                      health?.persistent ? "text-[var(--success)]" : "text-[var(--warning)]"
+                      health?.persistent ? "text-[var(--success)]" : "text-[var(--accent)]"
                     }
                   >
-                    {health?.persistent ? "Yes" : "Ephemeral (Configure KV for Vercel)"}
+                    {health?.persistent ? "Local Disk (.data)" : "Zero-DB (Browser + Env + Links)"}
                   </strong>
                 </div>
                 <div className="flex items-center justify-between rounded-lg bg-[var(--bg-elevated)] px-3 py-2">
@@ -763,21 +834,22 @@ export function AdminConsole() {
 
               <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5 text-xs space-y-1.5">
                 <div className="font-semibold text-[var(--text-primary)]">
-                  Vercel Production Checklist
+                  Zero-Database Vercel Guide
                 </div>
                 <ol className="list-decimal pl-4 space-y-1 text-[var(--text-secondary)]">
                   <li>
-                    Add <code>STUDIO_SECRET</code> (random 32+ char string) in Vercel
-                    Project Environment Variables.
+                    Set <code>STUDIO_SECRET</code> (any random 32+ char string) in Vercel
+                    Environment Variables so property credentials & share links stay
+                    encrypted.
                   </li>
                   <li>
-                    Connect <strong>Upstash Redis / Vercel KV</strong> (sets{" "}
-                    <code>KV_REST_API_URL</code> & <code>KV_REST_API_TOKEN</code>) so
-                    multi-property edits & custom reports persist permanently.
+                    Add hotels right here in <code>/admin</code> (saved encrypted in your
+                    browser) and use <strong>Client Link</strong> to share a hotel portal,
+                    or click <strong>Copy PMS_PROPERTIES_JSON</strong> to publish all
+                    hotels globally in Vercel Env.
                   </li>
                   <li>
-                    Optionally set <code>ADMIN_PASSWORD</code> to lock admin edits, and
-                    share <code>/portal</code> with your hotel clients.
+                    Optionally set <code>ADMIN_PASSWORD</code> to lock admin edits.
                   </li>
                 </ol>
               </div>

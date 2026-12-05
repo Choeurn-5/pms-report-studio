@@ -40,3 +40,33 @@ export function decryptSecret(stored: string | undefined): string {
     return "";
   }
 }
+
+export function sealJson<T>(payload: T): string {
+  const iv = crypto.randomBytes(12);
+  const key = getSecretKey();
+  const cipher = crypto.createCipheriv(ALGORITHM, key, iv);
+  const json = JSON.stringify(payload);
+  const encrypted = Buffer.concat([cipher.update(json, "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `s1.${iv.toString("base64url")}.${tag.toString("base64url")}.${encrypted.toString("base64url")}`;
+}
+
+export function unsealJson<T>(token: string | undefined | null): T | null {
+  if (!token || !token.startsWith("s1.")) return null;
+  try {
+    const parts = token.split(".");
+    if (parts.length !== 4) return null;
+    const iv = Buffer.from(parts[1], "base64url");
+    const tag = Buffer.from(parts[2], "base64url");
+    const data = Buffer.from(parts[3], "base64url");
+    const key = getSecretKey();
+    const decipher = crypto.createDecipheriv(ALGORITHM, key, iv);
+    decipher.setAuthTag(tag);
+    const decoded = Buffer.concat([decipher.update(data), decipher.final()]).toString(
+      "utf8"
+    );
+    return JSON.parse(decoded) as T;
+  } catch {
+    return null;
+  }
+}

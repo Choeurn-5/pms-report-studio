@@ -68,6 +68,8 @@ export interface PublicPropertyConfig {
   baseUrl: string;
   username: string;
   hasPassword: boolean;
+  sealedToken?: string;
+  source?: "env" | "local" | "browser";
   currency: string;
   timezone: string;
   accentColor: string;
@@ -162,7 +164,7 @@ export interface ReportTemplate {
 export type NormalizedRow = Record<string, string | number | boolean | null>;
 
 export interface StorageHealth {
-  mode: "kv" | "local-file" | "tmp-ephemeral";
+  mode: "local-file" | "stateless";
   persistent: boolean;
   adminAuthEnabled: boolean;
   envSeededCount: number;

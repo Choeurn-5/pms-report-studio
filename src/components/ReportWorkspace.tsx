@@ -25,6 +25,15 @@ import { DateRangePicker } from "@/components/DateRangePicker";
 import { ReportCharts } from "@/components/ReportCharts";
 import { ReportTable, type TableColumnSpec } from "@/components/ReportTable";
 import { SaveTemplateDialog } from "@/components/SaveTemplateDialog";
+import {
+  decodeShareTemplate,
+  encodeShareTemplate,
+  loadBrowserProperties,
+  loadBrowserTemplates,
+  mergeProperties,
+  mergeTemplates,
+  saveBrowserTemplate,
+} from "@/lib/client-store";
 import { DATASET_DEFINITIONS, DATASET_LIST } from "@/lib/datasets";
 import { resolveDatePreset } from "@/lib/dates";
 import {
@@ -102,10 +111,14 @@ export function ReportWorkspace({
   mode,
   initialPropertyId,
   initialTemplateId,
+  initialPropertyToken,
+  initialEncodedReport,
 }: {
   mode: "studio" | "portal";
   initialPropertyId?: string;
   initialTemplateId?: string;
+  initialPropertyToken?: string;
+  initialEncodedReport?: string;
 }) {
   const [properties, setProperties] = useState<PublicPropertyConfig[]>([]);
   const [templates, setTemplates] = useState<ReportTemplate[]>([]);
@@ -234,19 +247,59 @@ export function ReportWorkspace({
         const tplJson = (await tplRes.json()) as { templates?: ReportTemplate[] };
 
         if (!active) return;
-        const props = propJson.properties ?? [];
-        const tpls = tplJson.templates ?? [];
+        let props = mergeProperties(
+          propJson.properties ?? [],
+          loadBrowserProperties().filter((p) => p.enabled)
+        );
+        if (initialPropertyToken) {
+          try {
+            const inspectRes = await fetch("/api/properties/inspect", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ sealedToken: initialPropertyToken }),
+            });
+            if (inspectRes.ok) {
+              const inspectJson = (await inspectRes.json()) as {
+                property?: PublicPropertyConfig;
+              };
+              if (inspectJson.property) {
+                props = mergeProperties(props, [inspectJson.property]);
+              }
+            }
+          } catch {
+            // ignore invalid token
+          }
+        }
+
+        let tpls = mergeTemplates(
+          tplJson.templates ?? [],
+          loadBrowserTemplates().filter((t) =>
+            mode === "portal" ? t.clientVisible : true
+          )
+        );
+        const decodedSharedTpl = decodeShareTemplate(initialEncodedReport);
+        if (decodedSharedTpl) {
+          tpls = mergeTemplates(tpls, [decodedSharedTpl]);
+        }
+
+        if (!active) return;
         setProperties(props);
         setTemplates(tpls);
 
         const pickedProp =
-          props.find((p) => p.id === initialPropertyId) ?? props[0];
+          (initialPropertyToken
+            ? props.find((p) => p.sealedToken === initialPropertyToken)
+            : undefined) ??
+          props.find((p) => p.id === initialPropertyId) ??
+          props[0];
         if (pickedProp) {
           setSelectedPropertyId(pickedProp.id);
         }
 
         const pickedTpl =
-          tpls.find((t) => t.id === initialTemplateId) ?? tpls[0];
+          decodedSharedTpl ??
+          tpls.find((t) => t.id === initialTemplateId) ??
+          tpls[0];
         if (pickedTpl) {
           applyTemplateToWorkspace(pickedTpl, pickedProp?.timezone);
         }
@@ -264,7 +317,14 @@ export function ReportWorkspace({
     return () => {
       active = false;
     };
-  }, [mode, initialPropertyId, initialTemplateId, applyTemplateToWorkspace]);
+  }, [
+    mode,
+    initialPropertyId,
+    initialTemplateId,
+    initialPropertyToken,
+    initialEncodedReport,
+    applyTemplateToWorkspace,
+  ]);
 
   // Fetch live PMS data whenever property, dataset, date range, or maxPages changes
   const runQuery = useCallback(async () => {
@@ -278,6 +338,7 @@ export function ReportWorkspace({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           propertyId: selectedProperty.id,
+          sealedProperty: selectedProperty.sealedToken,
           dataset,
           startDate: startDate || undefined,
           endDate: endDate || undefined,
@@ -486,6 +547,7 @@ export function ReportWorkspace({
       throw new Error(data.error || "Could not save template");
     }
     const saved = data.template as ReportTemplate;
+    saveBrowserTemplate(saved);
     setTemplates((prev) => {
       const idx = prev.findIndex((t) => t.id === saved.id);
       if (idx >= 0) {
@@ -500,22 +562,6 @@ export function ReportWorkspace({
     setToast(`Saved report "${saved.name}"`);
     setTimeout(() => setToast(null), 3500);
   };
-
-  const copyPortalShareLink = () => {
-    const url = new URL(window.location.origin + "/portal");
-    if (selectedProperty) url.searchParams.set("property", selectedProperty.id);
-    if (selectedTemplateId) url.searchParams.set("report", selectedTemplateId);
-    navigator.clipboard.writeText(url.toString());
-    setToast("Client portal link copied to clipboard");
-    setTimeout(() => setToast(null), 3000);
-  };
-
-  const propertyTemplates = useMemo(() => {
-    if (!selectedProperty) return templates;
-    return templates.filter(
-      (t) => t.propertyIds.length === 0 || t.propertyIds.includes(selectedProperty.id)
-    );
-  }, [templates, selectedProperty]);
 
   const currentTemplateObj: ReportTemplate = useMemo(() => {
     const existing = templates.find((t) => t.id === selectedTemplateId);
@@ -559,6 +605,44 @@ export function ReportWorkspace({
     chart,
     kpis,
   ]);
+
+  const copyPortalShareLink = () => {
+    const url = new URL(window.location.origin + "/portal");
+    if (selectedProperty) {
+      if (selectedProperty.sealedToken) {
+        url.searchParams.set("p", selectedProperty.sealedToken);
+      } else {
+        url.searchParams.set("property", selectedProperty.id);
+      }
+    }
+    const shareTpl: ReportTemplate = {
+      ...currentTemplateObj,
+      id: selectedTemplateId || "shared-custom",
+      name: reportName,
+      dataset,
+      dateField,
+      defaultDatePreset: datePreset,
+      visibleColumns,
+      columnAliases,
+      calculatedFields,
+      filters,
+      filterLogic,
+      groupBy,
+      chart,
+      kpis,
+    };
+    url.searchParams.set("r", encodeShareTemplate(shareTpl));
+    navigator.clipboard.writeText(url.toString());
+    setToast("Client portal link copied to clipboard");
+    setTimeout(() => setToast(null), 3000);
+  };
+
+  const propertyTemplates = useMemo(() => {
+    if (!selectedProperty) return templates;
+    return templates.filter(
+      (t) => t.propertyIds.length === 0 || t.propertyIds.includes(selectedProperty.id)
+    );
+  }, [templates, selectedProperty]);
 
   const propertySelectorSlot =
     properties.length > 0 ? (

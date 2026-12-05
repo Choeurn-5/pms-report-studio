@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { unsealJson } from "@/lib/crypto";
 import {
   COMBINED_DATASET_REQUIREMENTS,
   DATASET_DEFINITIONS,
@@ -6,12 +7,13 @@ import {
 } from "@/lib/datasets";
 import { fetchPropertyDataset } from "@/lib/inngenius";
 import { readStore } from "@/lib/storage";
-import type { DatasetKey } from "@/types/pms";
+import type { DatasetKey, PropertyConfig } from "@/types/pms";
 
 export async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as {
       propertyId?: string;
+      sealedProperty?: string;
       dataset?: DatasetKey;
       startDate?: string;
       endDate?: string;
@@ -19,15 +21,26 @@ export async function POST(req: NextRequest) {
       maxPages?: number;
     };
 
-    if (!body.propertyId || !body.dataset || !(body.dataset in DATASET_DEFINITIONS)) {
+    if (
+      (!body.propertyId && !body.sealedProperty) ||
+      !body.dataset ||
+      !(body.dataset in DATASET_DEFINITIONS)
+    ) {
       return NextResponse.json(
-        { error: "propertyId and valid dataset are required." },
+        { error: "propertyId (or sealed token) and valid dataset are required." },
         { status: 400 }
       );
     }
 
     const { store } = await readStore();
-    const property = store.properties.find((p) => p.id === body.propertyId);
+    let property: PropertyConfig | undefined = body.propertyId
+      ? store.properties.find((p) => p.id === body.propertyId)
+      : undefined;
+
+    if (!property && body.sealedProperty) {
+      property = unsealJson<PropertyConfig>(body.sealedProperty) ?? undefined;
+    }
+
     if (!property) {
       return NextResponse.json({ error: "Property not found." }, { status: 404 });
     }

@@ -11,7 +11,7 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     exportedAt: new Date().toISOString(),
     health,
-    properties: store.properties.map(toPublicProperty),
+    properties: store.properties.map((p) => toPublicProperty(p)),
     templates: store.templates,
   });
 }

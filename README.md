@@ -1,52 +1,31 @@
 # Report Studio — Multi-Property InnGenius PMS Analytics
 
-A customizable reporting studio, multi-property admin panel, and client download portal built with **Next.js (App Router)**, **TypeScript**, **Tailwind CSS**, **TanStack Table**, **Recharts**, **SheetJS (`xlsx`)**, and **jsPDF**.
+A zero-database, customizable reporting studio, multi-property admin panel, and client download portal built with **Next.js (App Router)**, **TypeScript**, **Tailwind CSS**, **TanStack Table**, **Recharts**, **SheetJS (`xlsx`)**, and **jsPDF**.
+
+## Zero-Database Architecture
+
+- **All PMS Data is Live:** Every report queries InnGenius PMS (`db.jsp`) directly on the server, joins datasets in memory, and streams results—no hotel or guest data is stored in a database.
+- **No External DB Required:**
+  - **Locally (`npm run dev`):** Properties and custom report templates persist automatically in `.data/report-studio.json`.
+  - **On Vercel:** Properties and custom reports created in `/admin` or Studio are encrypted with `STUDIO_SECRET` (`AES-256-GCM`) and saved in browser storage, with 1-click **Client Share Links** (`/portal?p=...&r=...`) and optional `PMS_PROPERTIES_JSON` env vars to publish properties globally.
 
 ## Features
 
-- **5 Live InnGenius PMS Datasets**:
-  - `paymentsdb` — Funds Transactions (collect, deposit, withdraw, net flow, payment methods)
-  - `reservationdetaileddb` — Detailed Reservation List (check-in/out, nights, room types, OTA sources, ADR, balance)
-  - `FullProductList` — Full Product List (POS outlets, categories, pricing ex/incl tax, tax rates)
-  - `chargesdb` — Product & Service Transactions (room rates, service charges, taxes, qty, folio links)
-  - `shift_activations` — Shift Start / Ends (front desk & POS shifts, operators)
-- **Customizable Report Builder (`/`)**:
-  - Toggle, reorder, and rename any column header
-  - Create calculated formula columns (e.g., `collect - withdraw`, `avg_rate * nights`) without Excel
-  - Date Range Picker with presets (`Today`, `Yesterday`, `7D`, `30D`, `MTD`, `Last Mo`, `YTD`, `All`), calendar inputs, date-field selector, and period shifting
-  - Quick search, dynamic facet filters, and multi-rule `AND` / `OR` filter builder
-  - Grouping & summary mode with expandable detail rows and grand totals
-  - Customizable KPI cards and interactive charts (Bar, Line, Area, Donut/Pie)
-  - Save unlimited custom report templates scoped to specific properties or all properties
-- **Client Download Portal (`/portal`)**:
-  - Clean, client-facing portal to select property & published report, filter dates, and download in **Excel (`.xlsx`)**, **PDF (`.pdf`)**, **CSV (`.csv`)**, **TSV (`.tsv`)**, **JSON (`.json`)**, or **Print**
+- **5 Raw + 3 Combined InnGenius Datasets**:
+  - `combined_ledger` — All-in-One Combined PMS Ledger (Shifts + Funds + Reservations + Charges + Products)
+  - `combined_reservations` — 360° Combined Reservations (Bookings + Charges + Funds + Shifts)
+  - `combined_shifts` — Combined Shift Cashflow Summary (Shifts + Funds)
+  - `paymentsdb`, `reservationdetaileddb`, `FullProductList`, `chargesdb`, `shift_activations`
+- **Customizable Report Builder (`/`)** & **Client Download Portal (`/portal`)**:
+  - Toggle, reorder, rename columns, create safe formula columns, filter (`AND`/`OR`), group with grand totals, visualize with charts, and export to **Excel (`.xlsx`)**, **PDF (`.pdf`)**, **CSV**, **TSV**, **JSON**, and **Print**.
 - **Multi-Property Admin Panel (`/admin`)**:
-  - Add, edit, disable, or delete multiple InnGenius properties (each with its own `pid`, credentials, currency, and timezone)
-  - Live connection tester per property
-  - Template visibility & duplication controls
-  - JSON Backup / Restore & Vercel storage diagnostics
-- **Light, Dark, and System Theme**:
-  - Respects OS color scheme by default with zero-flash theme persistence (`Auto` / `Light` / `Dark`)
-
-## Local Development
-
-1. Copy `.env.example` to `.env.local` and configure `STUDIO_SECRET` (and optionally `PMS_PROPERTIES_JSON` or add properties in `/admin`):
-   ```bash
-   cp .env.example .env.local
-   ```
-2. Install dependencies & run the dev server:
-   ```bash
-   npm install
-   npm run dev
-   ```
-3. Open [http://localhost:3000](http://localhost:3000)
+  - Manage multiple InnGenius properties, test live connections, generate encrypted Client Links, and export/import JSON backups or `PMS_PROPERTIES_JSON`.
 
 ## Deploying to Vercel
 
-1. Push this repository to GitHub/GitLab/Bitbucket and import it into Vercel.
-2. In **Vercel → Settings → Environment Variables**, configure:
-   - `STUDIO_SECRET`: a strong random string used to encrypt stored property passwords.
-   - `ADMIN_PASSWORD` *(recommended)*: passcode required to add/edit properties or save templates in `/admin` and `/`.
-   - **Persistent Storage (recommended for multi-property & custom templates):** Connect **Upstash Redis / Vercel KV** from the Vercel Marketplace so `KV_REST_API_URL` and `KV_REST_API_TOKEN` are set automatically.
-   - *(Optional)* `PMS_PROPERTIES_JSON`: pre-seed properties directly via env var (wrapped in single quotes if testing locally).
-3. Deploy! Clients can visit `/portal` (or a direct share link `/portal?property=...&report=...`) to filter and download their reports.
+1. Push to GitHub and import into Vercel.
+2. In **Vercel → Project → Settings → Environment Variables**, set:
+   - `STUDIO_SECRET`: a strong random 32+ character string.
+   - `ADMIN_PASSWORD` *(optional)*: passcode to lock `/admin` and write APIs.
+   - `PMS_PROPERTIES_JSON` *(optional)*: JSON array of pre-seeded hotels for all clients.
+3. Deploy!
