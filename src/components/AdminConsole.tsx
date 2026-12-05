@@ -89,6 +89,7 @@ export function AdminConsole() {
   const [cardTestStatus, setCardTestStatus] = useState<
     Record<string, { loading: boolean; ok?: boolean; text?: string }>
   >({});
+  const [sessionPasswords, setSessionPasswords] = useState<Record<string, string>>({});
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -220,6 +221,7 @@ export function AdminConsole() {
     e.preventDefault();
     setSavingProp(true);
     setErrorBanner(null);
+    setTestResult(null);
     try {
       const res = await fetch("/api/properties", {
         method: "POST",
@@ -230,9 +232,28 @@ export function AdminConsole() {
       if (!res.ok) {
         throw new Error(data.error || "Failed to save property");
       }
+      const savedProp = data.property as PublicPropertyConfig;
+      if (draft.password.trim()) {
+        setSessionPasswords((prev) => ({
+          ...prev,
+          [savedProp.id]: draft.password.trim(),
+        }));
+      }
+      if (data.health) setHealth(data.health as StorageHealth);
+      setProperties((prev) => {
+        const idx = prev.findIndex((p) => p.id === savedProp.id);
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = savedProp;
+          return next;
+        }
+        return [...prev, savedProp];
+      });
       setModalOpen(false);
-      await loadAll();
-      showToast(`Saved property "${data.property.name}"`);
+      if (data.health?.persistent) {
+        await loadAll();
+      }
+      showToast(`Saved property "${savedProp.name}"`);
     } catch (err) {
       setTestResult({
         ok: false,
@@ -352,6 +373,27 @@ export function AdminConsole() {
     URL.revokeObjectURL(url);
   };
 
+  const copyVercelEnvJson = async () => {
+    const payload = properties.map((p) => ({
+      id: p.id,
+      name: p.name,
+      code: p.code,
+      pid: p.pid,
+      baseUrl: p.baseUrl,
+      username: p.username,
+      password: sessionPasswords[p.id] || "REPLACE_WITH_PASSWORD",
+      currency: p.currency,
+      timezone: p.timezone,
+      accentColor: p.accentColor,
+      enabled: p.enabled,
+      enabledDatasets: p.enabledDatasets,
+    }));
+    await navigator.clipboard.writeText(JSON.stringify(payload));
+    showToast(
+      `Copied PMS_PROPERTIES_JSON for ${properties.length} properties to clipboard`
+    );
+  };
+
   const importBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -429,6 +471,24 @@ export function AdminConsole() {
             >
               Dismiss
             </button>
+          </div>
+        )}
+
+        {health && !health.persistent && (
+          <div
+            role="status"
+            className="rounded-xl border border-[var(--warning)]/40 bg-[var(--warning)]/10 px-4 py-3 text-xs text-[var(--text-primary)] space-y-1"
+          >
+            <div className="font-semibold text-[var(--warning)]">
+              Temporary Serverless Storage Active ({health.mode})
+            </div>
+            <p className="text-[var(--text-secondary)]">
+              On Vercel without a KV store, properties added here only live in temporary
+              container memory and can disappear between requests. Connect{" "}
+              <strong>Upstash Redis / Vercel KV</strong> (<code>KV_REST_API_URL</code> +{" "}
+              <code>KV_REST_API_TOKEN</code>) or set <code>PMS_PROPERTIES_JSON</code> in
+              Vercel Environment Variables so added hotels persist permanently.
+            </p>
           </div>
         )}
 
@@ -749,6 +809,13 @@ export function AdminConsole() {
                     className="sr-only"
                   />
                 </label>
+                <button
+                  type="button"
+                  onClick={copyVercelEnvJson}
+                  className="h-9 px-4 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Copy className="h-3.5 w-3.5" /> Copy PMS_PROPERTIES_JSON
+                </button>
               </div>
             </div>
           </div>
@@ -817,8 +884,20 @@ export function AdminConsole() {
                   type="text"
                   required
                   value={draft.pid}
-                  onChange={(e) => setDraft({ ...draft, pid: e.target.value })}
-                  placeholder="1699bd8770c"
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    let nextPid = raw;
+                    if (raw.includes("http://") || raw.includes("https://")) {
+                      try {
+                        const u = new URL(raw.trim());
+                        nextPid = u.searchParams.get("pid") || u.searchParams.get("hid") || raw;
+                      } catch {
+                        nextPid = raw;
+                      }
+                    }
+                    setDraft({ ...draft, pid: nextPid });
+                  }}
+                  placeholder="1699bd8770c (or paste InnGenius URL)"
                   className="w-full h-9 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 font-mono"
                 />
               </label>
@@ -935,24 +1014,25 @@ export function AdminConsole() {
               />
               <span>Property Active</span>
             </label>
-
-            {testResult && (
-              <div
-                className={`rounded-lg px-3 py-2 text-xs flex items-center gap-2 ${
-                  testResult.ok
-                    ? "bg-emerald-500/10 text-[var(--success)]"
-                    : "bg-rose-500/10 text-[var(--danger)]"
-                }`}
-              >
-                {testResult.ok ? (
-                  <CheckCircle2 className="h-4 w-4 shrink-0" />
-                ) : (
-                  <XCircle className="h-4 w-4 shrink-0" />
-                )}
-                <span>{testResult.message}</span>
-              </div>
-            )}
           </div>
+
+          {testResult && (
+            <div
+              role="status"
+              className={`mx-5 mb-2 rounded-lg px-3 py-2 text-xs flex items-center gap-2 ${
+                testResult.ok
+                  ? "bg-emerald-500/10 text-[var(--success)]"
+                  : "bg-rose-500/10 text-[var(--danger)]"
+              }`}
+            >
+              {testResult.ok ? (
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+              ) : (
+                <XCircle className="h-4 w-4 shrink-0" />
+              )}
+              <span>{testResult.message}</span>
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]">
             <button

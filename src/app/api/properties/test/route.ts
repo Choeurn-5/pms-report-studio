@@ -19,6 +19,14 @@ export async function POST(req: NextRequest) {
 
   let baseUrl = body.baseUrl || "https://app.inngeniuspms.com/hoteldesk/db.jsp";
   let pid = body.pid || "";
+  if (pid.trim().startsWith("http://") || pid.trim().startsWith("https://")) {
+    try {
+      const u = new URL(pid.trim());
+      pid = (u.searchParams.get("pid") || u.searchParams.get("hid") || pid).trim();
+    } catch {
+      pid = pid.trim();
+    }
+  }
   let username = body.username || "";
   let password = body.password || "";
 

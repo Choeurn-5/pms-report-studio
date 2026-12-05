@@ -25,6 +25,19 @@ export async function GET(req: NextRequest) {
   });
 }
 
+function extractCleanPid(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+    try {
+      const u = new URL(trimmed);
+      return (u.searchParams.get("pid") || u.searchParams.get("hid") || trimmed).trim();
+    } catch {
+      return trimmed;
+    }
+  }
+  return trimmed;
+}
+
 export async function POST(req: NextRequest) {
   if (!isAdminAuthorized(req)) {
     return NextResponse.json({ error: "Invalid or missing admin passcode" }, { status: 401 });
@@ -40,6 +53,8 @@ export async function POST(req: NextRequest) {
       { status: 400 }
     );
   }
+
+  const cleanPid = extractCleanPid(body.pid);
 
   const { store } = await readStore();
   const now = new Date().toISOString();
@@ -63,7 +78,7 @@ export async function POST(req: NextRequest) {
     id: existing?.id || body.id || `prop-${crypto.randomUUID().slice(0, 8)}`,
     name: body.name.trim(),
     code: (body.code?.trim() || body.name.trim().slice(0, 6)).toUpperCase(),
-    pid: body.pid.trim(),
+    pid: cleanPid,
     baseUrl:
       body.baseUrl?.trim() || "https://app.inngeniuspms.com/hoteldesk/db.jsp",
     username: body.username.trim(),
