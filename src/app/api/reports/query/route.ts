@@ -1,0 +1,88 @@
+import { NextRequest, NextResponse } from "next/server";
+import {
+  COMBINED_DATASET_REQUIREMENTS,
+  DATASET_DEFINITIONS,
+  isCombinedDataset,
+} from "@/lib/datasets";
+import { fetchPropertyDataset } from "@/lib/inngenius";
+import { readStore } from "@/lib/storage";
+import type { DatasetKey } from "@/types/pms";
+
+export async function POST(req: NextRequest) {
+  try {
+    const body = (await req.json()) as {
+      propertyId?: string;
+      dataset?: DatasetKey;
+      startDate?: string;
+      endDate?: string;
+      dateField?: string;
+      maxPages?: number;
+    };
+
+    if (!body.propertyId || !body.dataset || !(body.dataset in DATASET_DEFINITIONS)) {
+      return NextResponse.json(
+        { error: "propertyId and valid dataset are required." },
+        { status: 400 }
+      );
+    }
+
+    const { store } = await readStore();
+    const property = store.properties.find((p) => p.id === body.propertyId);
+    if (!property) {
+      return NextResponse.json({ error: "Property not found." }, { status: 404 });
+    }
+    if (!property.enabled) {
+      return NextResponse.json(
+        { error: "This property is currently disabled." },
+        { status: 403 }
+      );
+    }
+    if (property.enabledDatasets.length > 0) {
+      if (isCombinedDataset(body.dataset)) {
+        const required = COMBINED_DATASET_REQUIREMENTS[body.dataset];
+        const missing = required.filter(
+          (reqKey) => !property.enabledDatasets.includes(reqKey)
+        );
+        if (missing.length > 0) {
+          return NextResponse.json(
+            {
+              error: `Combined dataset "${body.dataset}" requires endpoints: ${missing.join(", ")}.`,
+            },
+            { status: 403 }
+          );
+        }
+      } else if (!property.enabledDatasets.includes(body.dataset)) {
+        return NextResponse.json(
+          { error: `Dataset "${body.dataset}" is disabled for this property.` },
+          { status: 403 }
+        );
+      }
+    }
+
+    const result = await fetchPropertyDataset({
+      property,
+      dataset: body.dataset,
+      startDate: body.startDate || undefined,
+      endDate: body.endDate || undefined,
+      dateField: body.dateField || undefined,
+      maxPages: body.maxPages ?? 8,
+    });
+
+    return NextResponse.json({
+      ok: true,
+      property: {
+        id: property.id,
+        name: property.name,
+        code: property.code,
+        currency: property.currency,
+        timezone: property.timezone,
+      },
+      dataset: body.dataset,
+      ...result,
+    });
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : "Failed to query InnGenius PMS";
+    return NextResponse.json({ error: message }, { status: 502 });
+  }
+}

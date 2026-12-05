@@ -1,0 +1,993 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import {
+  Activity,
+  Building2,
+  CheckCircle2,
+  Copy,
+  Download,
+  Edit3,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Loader2,
+  Plus,
+  Server,
+  Trash2,
+  Upload,
+  X,
+  XCircle,
+} from "lucide-react";
+import { AppShell } from "@/components/AppShell";
+import { RAW_DATASET_LIST } from "@/lib/datasets";
+import type {
+  DatasetKey,
+  PublicPropertyConfig,
+  ReportTemplate,
+  StorageHealth,
+} from "@/types/pms";
+
+const ALL_DATASETS: DatasetKey[] = RAW_DATASET_LIST.map((d) => d.key);
+
+interface PropertyDraft {
+  id?: string;
+  name: string;
+  code: string;
+  pid: string;
+  baseUrl: string;
+  username: string;
+  password: string;
+  currency: string;
+  timezone: string;
+  accentColor: string;
+  enabled: boolean;
+  enabledDatasets: DatasetKey[];
+  notes: string;
+  hasPassword?: boolean;
+}
+
+const EMPTY_DRAFT: PropertyDraft = {
+  name: "",
+  code: "",
+  pid: "",
+  baseUrl: "https://app.inngeniuspms.com/hoteldesk/db.jsp",
+  username: "",
+  password: "",
+  currency: "USD",
+  timezone: "Asia/Phnom_Penh",
+  accentColor: "#0ea5e9",
+  enabled: true,
+  enabledDatasets: ALL_DATASETS,
+  notes: "",
+};
+
+export function AdminConsole() {
+  const [tab, setTab] = useState<"properties" | "templates" | "deployment">(
+    "properties"
+  );
+  const [properties, setProperties] = useState<PublicPropertyConfig[]>([]);
+  const [templates, setTemplates] = useState<ReportTemplate[]>([]);
+  const [health, setHealth] = useState<StorageHealth | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [adminPasscode, setAdminPasscode] = useState("");
+  const [toast, setToast] = useState<string | null>(null);
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
+
+  // Property Modal
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [draft, setDraft] = useState<PropertyDraft>(EMPTY_DRAFT);
+  const [savingProp, setSavingProp] = useState(false);
+  const [testingProp, setTestingProp] = useState(false);
+  const [testResult, setTestResult] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+  const [cardTestStatus, setCardTestStatus] = useState<
+    Record<string, { loading: boolean; ok?: boolean; text?: string }>
+  >({});
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(null), 3500);
+  };
+
+  const authHeaders = useCallback((): Record<string, string> => {
+    const h: Record<string, string> = { "Content-Type": "application/json" };
+    const stored =
+      adminPasscode ||
+      (typeof window !== "undefined"
+        ? sessionStorage.getItem("studio_admin_passcode") || ""
+        : "");
+    if (stored) h["x-admin-password"] = stored;
+    return h;
+  }, [adminPasscode]);
+
+  const loadAll = useCallback(async () => {
+    await Promise.resolve();
+    setLoading(true);
+    try {
+      const [propRes, tplRes] = await Promise.all([
+        fetch("/api/properties", { cache: "no-store" }),
+        fetch("/api/templates", { cache: "no-store" }),
+      ]);
+      const propJson = await propRes.json();
+      const tplJson = await tplRes.json();
+      setProperties(propJson.properties ?? []);
+      setHealth(propJson.health ?? null);
+      setTemplates(tplJson.templates ?? []);
+    } catch (err) {
+      setErrorBanner(
+        err instanceof Error ? err.message : "Failed to load admin configuration"
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      await Promise.resolve();
+      if (!active) return;
+      const savedPass = sessionStorage.getItem("studio_admin_passcode") || "";
+      if (savedPass) setAdminPasscode(savedPass);
+      await loadAll();
+    })();
+    return () => {
+      active = false;
+    };
+  }, [loadAll]);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (modalOpen) {
+      if (!dialog.open) dialog.showModal();
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [modalOpen]);
+
+  const openAddProperty = () => {
+    setDraft(EMPTY_DRAFT);
+    setTestResult(null);
+    setModalOpen(true);
+  };
+
+  const openEditProperty = (p: PublicPropertyConfig) => {
+    setDraft({
+      id: p.id,
+      name: p.name,
+      code: p.code,
+      pid: p.pid,
+      baseUrl: p.baseUrl,
+      username: p.username,
+      password: "",
+      currency: p.currency,
+      timezone: p.timezone,
+      accentColor: p.accentColor,
+      enabled: p.enabled,
+      enabledDatasets: p.enabledDatasets,
+      notes: p.notes || "",
+      hasPassword: p.hasPassword,
+    });
+    setTestResult(null);
+    setModalOpen(true);
+  };
+
+  const handleTestModalConnection = async () => {
+    setTestingProp(true);
+    setTestResult(null);
+    try {
+      const res = await fetch("/api/properties/test", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({
+          propertyId: draft.id,
+          baseUrl: draft.baseUrl,
+          pid: draft.pid,
+          username: draft.username,
+          password: draft.password || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        setTestResult({
+          ok: true,
+          message: `Connected! ${data.sampleCount} sample items fetched in ${data.latencyMs}ms.`,
+        });
+      } else {
+        setTestResult({
+          ok: false,
+          message: data.error || "Connection failed",
+        });
+      }
+    } catch (err) {
+      setTestResult({
+        ok: false,
+        message: err instanceof Error ? err.message : "Network error",
+      });
+    } finally {
+      setTestingProp(false);
+    }
+  };
+
+  const handleSaveProperty = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingProp(true);
+    setErrorBanner(null);
+    try {
+      const res = await fetch("/api/properties", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify(draft),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to save property");
+      }
+      setModalOpen(false);
+      await loadAll();
+      showToast(`Saved property "${data.property.name}"`);
+    } catch (err) {
+      setTestResult({
+        ok: false,
+        message: err instanceof Error ? err.message : "Save failed",
+      });
+    } finally {
+      setSavingProp(false);
+    }
+  };
+
+  const handleDeleteProperty = async (prop: PublicPropertyConfig) => {
+    if (!window.confirm(`Delete property "${prop.name}"?`)) return;
+    const res = await fetch(`/api/properties/${prop.id}`, {
+      method: "DELETE",
+      headers: authHeaders(),
+    });
+    if (res.ok) {
+      await loadAll();
+      showToast(`Deleted "${prop.name}"`);
+    } else {
+      const d = await res.json();
+      setErrorBanner(d.error || "Failed to delete property");
+    }
+  };
+
+  const handleQuickCardTest = async (prop: PublicPropertyConfig) => {
+    setCardTestStatus((prev) => ({
+      ...prev,
+      [prop.id]: { loading: true },
+    }));
+    try {
+      const res = await fetch("/api/properties/test", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ propertyId: prop.id }),
+      });
+      const data = await res.json();
+      setCardTestStatus((prev) => ({
+        ...prev,
+        [prop.id]: {
+          loading: false,
+          ok: Boolean(data.ok),
+          text: data.ok
+            ? `Live (${data.latencyMs}ms · ${data.sampleCount} products)`
+            : data.error || "Failed",
+        },
+      }));
+    } catch {
+      setCardTestStatus((prev) => ({
+        ...prev,
+        [prop.id]: { loading: false, ok: false, text: "Request failed" },
+      }));
+    }
+  };
+
+  const toggleTemplateVisibility = async (tpl: ReportTemplate) => {
+    const res = await fetch("/api/templates", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ ...tpl, clientVisible: !tpl.clientVisible }),
+    });
+    if (res.ok) {
+      await loadAll();
+      showToast(
+        `${tpl.name} is now ${!tpl.clientVisible ? "visible" : "hidden"} in Client Portal`
+      );
+    } else {
+      const d = await res.json();
+      setErrorBanner(d.error || "Update failed");
+    }
+  };
+
+  const duplicateTemplate = async (tpl: ReportTemplate) => {
+    const { id: _ignored, ...rest } = tpl;
+    void _ignored;
+    const res = await fetch("/api/templates", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({
+        ...rest,
+        name: `${tpl.name} (Copy)`,
+      }),
+    });
+    if (res.ok) {
+      await loadAll();
+      showToast(`Duplicated "${tpl.name}"`);
+    }
+  };
+
+  const deleteTemplate = async (tpl: ReportTemplate) => {
+    if (!window.confirm(`Delete report template "${tpl.name}"?`)) return;
+    const res = await fetch(`/api/templates/${tpl.id}`, {
+      method: "DELETE",
+      headers: authHeaders(),
+    });
+    if (res.ok) {
+      await loadAll();
+      showToast(`Deleted "${tpl.name}"`);
+    }
+  };
+
+  const downloadBackup = async () => {
+    const res = await fetch("/api/backup", { headers: authHeaders() });
+    const data = await res.json();
+    if (!res.ok) {
+      setErrorBanner(data.error || "Backup failed");
+      return;
+    }
+    const blob = new Blob([JSON.stringify(data, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `report-studio-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const importBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const res = await fetch("/api/backup", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify(parsed),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Restore failed");
+      await loadAll();
+      showToast(
+        `Restored ${data.propertyCount} properties and ${data.templateCount} templates`
+      );
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : "Invalid backup file");
+    } finally {
+      e.target.value = "";
+    }
+  };
+
+  return (
+    <AppShell>
+      {toast && (
+        <div
+          role="status"
+          className="fixed bottom-5 right-5 z-50 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] px-4 py-2.5 text-xs font-medium shadow-lg"
+        >
+          {toast}
+        </div>
+      )}
+
+      <div className="space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight">
+              Multi-Property Admin Panel
+            </h1>
+            <p className="text-xs text-[var(--text-secondary)]">
+              Connect multiple InnGenius PMS properties, manage client report templates,
+              and monitor Vercel storage readiness.
+            </p>
+          </div>
+
+          {health?.adminAuthEnabled && (
+            <div className="flex items-center gap-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 h-9">
+              <KeyRound className="h-3.5 w-3.5 text-[var(--accent)]" />
+              <input
+                type="password"
+                placeholder="Admin passcode..."
+                value={adminPasscode}
+                onChange={(e) => {
+                  setAdminPasscode(e.target.value);
+                  sessionStorage.setItem("studio_admin_passcode", e.target.value);
+                }}
+                className="bg-transparent text-xs focus:outline-none w-36"
+              />
+            </div>
+          )}
+        </div>
+
+        {errorBanner && (
+          <div
+            role="alert"
+            className="rounded-xl border border-[var(--danger)]/40 bg-[var(--danger)]/10 px-4 py-3 text-xs text-[var(--danger)] flex items-center justify-between"
+          >
+            <span>{errorBanner}</span>
+            <button
+              type="button"
+              onClick={() => setErrorBanner(null)}
+              className="underline cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {/* Navigation Tabs */}
+        <div className="flex items-center gap-1 border-b border-[var(--border-subtle)]">
+          {[
+            { id: "properties", label: `Properties (${properties.length})` },
+            { id: "templates", label: `Report Templates (${templates.length})` },
+            { id: "deployment", label: "Vercel & Storage" },
+          ].map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTab(t.id as typeof tab)}
+              className={`px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
+                tab === t.id
+                  ? "border-[var(--accent)] text-[var(--accent)]"
+                  : "border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        {loading ? (
+          <div className="py-16 flex items-center justify-center gap-2 text-xs text-[var(--text-muted)]">
+            <Loader2 className="h-4 w-4 animate-spin" /> Loading configuration...
+          </div>
+        ) : tab === "properties" ? (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <p className="text-xs text-[var(--text-secondary)]">
+                Each property connects securely via server-side Basic Auth using its
+                InnGenius <code>pid</code>. Passwords are encrypted and never sent back to
+                the browser.
+              </p>
+              <button
+                type="button"
+                onClick={openAddProperty}
+                className="h-9 px-3.5 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+              >
+                <Plus className="h-3.5 w-3.5" /> Add Property
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+              {properties.map((prop) => {
+                const status = cardTestStatus[prop.id];
+                return (
+                  <article
+                    key={prop.id}
+                    className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 flex flex-col justify-between gap-4"
+                  >
+                    <div className="space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div
+                            className="h-9 w-9 rounded-xl flex items-center justify-center text-white text-xs font-bold shrink-0"
+                            style={{ backgroundColor: prop.accentColor || "#0ea5e9" }}
+                          >
+                            {prop.code.slice(0, 3)}
+                          </div>
+                          <div className="min-w-0">
+                            <h2 className="text-sm font-semibold truncate">{prop.name}</h2>
+                            <div className="text-[11px] font-mono text-[var(--text-muted)] truncate">
+                              PID: {prop.pid} · {prop.currency}
+                            </div>
+                          </div>
+                        </div>
+
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                            prop.enabled
+                              ? "bg-emerald-500/10 text-[var(--success)]"
+                              : "bg-slate-500/10 text-[var(--text-muted)]"
+                          }`}
+                        >
+                          {prop.enabled ? "Enabled" : "Disabled"}
+                        </span>
+                      </div>
+
+                      <div className="text-xs text-[var(--text-secondary)] space-y-1">
+                        <div>
+                          User: <code className="text-[11px]">{prop.username}</code> · TZ:{" "}
+                          <code className="text-[11px]">{prop.timezone}</code>
+                        </div>
+                        <div className="flex flex-wrap gap-1 pt-1">
+                          {prop.enabledDatasets.map((ds) => (
+                            <span
+                              key={ds}
+                              className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[10px] font-mono text-[var(--text-secondary)]"
+                            >
+                              {ds}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+
+                      {status && (
+                        <div
+                          className={`text-[11px] flex items-center gap-1.5 ${
+                            status.loading
+                              ? "text-[var(--text-muted)]"
+                              : status.ok
+                                ? "text-[var(--success)]"
+                                : "text-[var(--danger)]"
+                          }`}
+                        >
+                          {status.loading ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : status.ok ? (
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                          ) : (
+                            <XCircle className="h-3.5 w-3.5" />
+                          )}
+                          <span>{status.loading ? "Testing connection..." : status.text}</span>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[var(--border-subtle)] text-xs">
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleQuickCardTest(prop)}
+                          className="h-7 px-2.5 rounded-md border border-[var(--border-strong)] hover:bg-[var(--bg-elevated)] inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Activity className="h-3 w-3" /> Test
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEditProperty(prop)}
+                          className="h-7 px-2.5 rounded-md border border-[var(--border-strong)] hover:bg-[var(--bg-elevated)] inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Edit3 className="h-3 w-3" /> Edit
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Delete ${prop.name}`}
+                          onClick={() => handleDeleteProperty(prop)}
+                          className="h-7 px-2 rounded-md border border-[var(--border-subtle)] text-[var(--danger)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+
+                      <Link
+                        href={`/portal?property=${prop.id}`}
+                        className="text-[11px] font-medium text-[var(--accent)] inline-flex items-center gap-1 hover:underline"
+                      >
+                        Portal <ExternalLink className="h-3 w-3" />
+                      </Link>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </div>
+        ) : tab === "templates" ? (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <p className="text-xs text-[var(--text-secondary)]">
+                Create or customize reports in the Report Studio, then control which
+                templates appear in the Client Portal.
+              </p>
+              <Link
+                href="/"
+                className="h-9 px-3.5 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                <Plus className="h-3.5 w-3.5" /> New in Studio
+              </Link>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {templates.map((tpl) => (
+                <div
+                  key={tpl.id}
+                  className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 flex flex-col justify-between gap-3"
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="rounded-md bg-[var(--accent-soft)] text-[var(--accent)] px-2 py-0.5 text-[10px] font-semibold">
+                        {tpl.category} · {tpl.dataset}
+                      </span>
+                      <span className="text-[11px] text-[var(--text-muted)]">
+                        {tpl.propertyIds.length === 0
+                          ? "All Properties"
+                          : `${tpl.propertyIds.length} Property(s)`}
+                      </span>
+                    </div>
+                    <h2 className="text-sm font-semibold">{tpl.name}</h2>
+                    <p className="text-xs text-[var(--text-secondary)]">
+                      {tpl.description || "Custom report template"}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)] text-xs">
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => toggleTemplateVisibility(tpl)}
+                        className="h-7 px-2.5 rounded-md border border-[var(--border-strong)] hover:bg-[var(--bg-elevated)] inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        {tpl.clientVisible ? (
+                          <>
+                            <Eye className="h-3 w-3 text-[var(--success)]" /> Client Visible
+                          </>
+                        ) : (
+                          <>
+                            <EyeOff className="h-3 w-3 text-[var(--text-muted)]" /> Hidden
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => duplicateTemplate(tpl)}
+                        className="h-7 px-2.5 rounded-md border border-[var(--border-strong)] hover:bg-[var(--bg-elevated)] inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Copy className="h-3 w-3" /> Duplicate
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Delete ${tpl.name}`}
+                        onClick={() => deleteTemplate(tpl)}
+                        className="h-7 px-2 rounded-md border border-[var(--border-subtle)] text-[var(--danger)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+
+                    <Link
+                      href={`/?report=${tpl.id}`}
+                      className="text-[11px] font-medium text-[var(--accent)] hover:underline"
+                    >
+                      Open in Studio →
+                    </Link>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-3">
+              <div className="flex items-center gap-2">
+                <Server className="h-4 w-4 text-[var(--accent)]" />
+                <h2 className="text-sm font-semibold">Storage & Vercel Persistence</h2>
+              </div>
+              <div className="text-xs space-y-2 text-[var(--text-secondary)]">
+                <div className="flex items-center justify-between rounded-lg bg-[var(--bg-elevated)] px-3 py-2">
+                  <span>Active Storage Mode</span>
+                  <strong className="font-mono text-[var(--text-primary)]">
+                    {health?.mode ?? "unknown"}
+                  </strong>
+                </div>
+                <div className="flex items-center justify-between rounded-lg bg-[var(--bg-elevated)] px-3 py-2">
+                  <span>Durable Across Serverless Restarts</span>
+                  <strong
+                    className={
+                      health?.persistent ? "text-[var(--success)]" : "text-[var(--warning)]"
+                    }
+                  >
+                    {health?.persistent ? "Yes" : "Ephemeral (Configure KV for Vercel)"}
+                  </strong>
+                </div>
+                <div className="flex items-center justify-between rounded-lg bg-[var(--bg-elevated)] px-3 py-2">
+                  <span>Properties Seeded via Env</span>
+                  <strong>{health?.envSeededCount ?? 0}</strong>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5 text-xs space-y-1.5">
+                <div className="font-semibold text-[var(--text-primary)]">
+                  Vercel Production Checklist
+                </div>
+                <ol className="list-decimal pl-4 space-y-1 text-[var(--text-secondary)]">
+                  <li>
+                    Add <code>STUDIO_SECRET</code> (random 32+ char string) in Vercel
+                    Project Environment Variables.
+                  </li>
+                  <li>
+                    Connect <strong>Upstash Redis / Vercel KV</strong> (sets{" "}
+                    <code>KV_REST_API_URL</code> & <code>KV_REST_API_TOKEN</code>) so
+                    multi-property edits & custom reports persist permanently.
+                  </li>
+                  <li>
+                    Optionally set <code>ADMIN_PASSWORD</code> to lock admin edits, and
+                    share <code>/portal</code> with your hotel clients.
+                  </li>
+                </ol>
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4">
+              <div className="flex items-center gap-2">
+                <Building2 className="h-4 w-4 text-[var(--accent)]" />
+                <h2 className="text-sm font-semibold">Backup & Migrate Configuration</h2>
+              </div>
+              <p className="text-xs text-[var(--text-secondary)]">
+                Export all custom report templates and property metadata as JSON to back
+                up locally or import into a fresh Vercel deployment.
+              </p>
+              <div className="flex flex-wrap gap-2.5">
+                <button
+                  type="button"
+                  onClick={downloadBackup}
+                  className="h-9 px-4 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Download className="h-3.5 w-3.5" /> Export Backup JSON
+                </button>
+                <label className="h-9 px-4 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer">
+                  <Upload className="h-3.5 w-3.5" /> Import Backup JSON
+                  <input
+                    type="file"
+                    accept="application/json"
+                    onChange={importBackup}
+                    className="sr-only"
+                  />
+                </label>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Add / Edit Property Dialog */}
+      <dialog
+        ref={dialogRef}
+        aria-labelledby="prop-dialog-title"
+        onCancel={(e) => {
+          e.preventDefault();
+          setModalOpen(false);
+        }}
+        className="m-auto w-[min(94vw,620px)] max-h-[90vh] rounded-2xl p-0 shadow-2xl overflow-hidden open:flex open:flex-col"
+      >
+        <form onSubmit={handleSaveProperty} className="flex flex-col max-h-[90vh]">
+          <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--border-subtle)]">
+            <h1 id="prop-dialog-title" className="text-base font-semibold">
+              {draft.id ? "Edit InnGenius Property" : "Connect InnGenius Property"}
+            </h1>
+            <button
+              type="button"
+              aria-label="Close"
+              onClick={() => setModalOpen(false)}
+              className="h-8 w-8 rounded-lg inline-flex items-center justify-center hover:bg-[var(--bg-elevated)] cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-5 space-y-3.5 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <label className="sm:col-span-2 space-y-1">
+                <span className="font-medium text-[var(--text-secondary)]">
+                  Property Name
+                </span>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  value={draft.name}
+                  onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                  placeholder="e.g. Angkor Boutique Villa"
+                  className="w-full h-9 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 text-sm"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-medium text-[var(--text-secondary)]">Short Code</span>
+                <input
+                  type="text"
+                  value={draft.code}
+                  onChange={(e) => setDraft({ ...draft, code: e.target.value })}
+                  placeholder="ABV-01"
+                  className="w-full h-9 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 uppercase font-mono"
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="space-y-1">
+                <span className="font-medium text-[var(--text-secondary)]">
+                  InnGenius PID / HID
+                </span>
+                <input
+                  type="text"
+                  required
+                  value={draft.pid}
+                  onChange={(e) => setDraft({ ...draft, pid: e.target.value })}
+                  placeholder="1699bd8770c"
+                  className="w-full h-9 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 font-mono"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-medium text-[var(--text-secondary)]">
+                  Programmatic Base URL
+                </span>
+                <input
+                  type="url"
+                  required
+                  value={draft.baseUrl}
+                  onChange={(e) => setDraft({ ...draft, baseUrl: e.target.value })}
+                  className="w-full h-9 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 font-mono"
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="space-y-1">
+                <span className="font-medium text-[var(--text-secondary)]">
+                  API Username
+                </span>
+                <input
+                  type="text"
+                  required
+                  value={draft.username}
+                  onChange={(e) => setDraft({ ...draft, username: e.target.value })}
+                  className="w-full h-9 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-medium text-[var(--text-secondary)]">
+                  API Password {draft.hasPassword ? "(leave blank to keep)" : ""}
+                </span>
+                <input
+                  type="password"
+                  required={!draft.id}
+                  value={draft.password}
+                  onChange={(e) => setDraft({ ...draft, password: e.target.value })}
+                  placeholder={draft.hasPassword ? "••••••••" : "Enter password"}
+                  className="w-full h-9 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3"
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <label className="space-y-1">
+                <span className="font-medium text-[var(--text-secondary)]">Currency</span>
+                <input
+                  type="text"
+                  value={draft.currency}
+                  onChange={(e) =>
+                    setDraft({ ...draft, currency: e.target.value.toUpperCase() })
+                  }
+                  className="w-full h-9 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 font-mono"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-medium text-[var(--text-secondary)]">Timezone</span>
+                <input
+                  type="text"
+                  value={draft.timezone}
+                  onChange={(e) => setDraft({ ...draft, timezone: e.target.value })}
+                  className="w-full h-9 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 font-mono"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-medium text-[var(--text-secondary)]">Badge Color</span>
+                <input
+                  type="color"
+                  value={draft.accentColor}
+                  onChange={(e) => setDraft({ ...draft, accentColor: e.target.value })}
+                  className="w-full h-9 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] p-1 cursor-pointer"
+                />
+              </label>
+            </div>
+
+            <div className="space-y-1.5">
+              <span className="font-medium text-[var(--text-secondary)] block">
+                Enabled InnGenius Endpoints
+              </span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                {RAW_DATASET_LIST.map((ds) => {
+                  const checked = draft.enabledDatasets.includes(ds.key);
+                  return (
+                    <label
+                      key={ds.key}
+                      className="flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1.5 cursor-pointer"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            enabledDatasets: e.target.checked
+                              ? [...draft.enabledDatasets, ds.key]
+                              : draft.enabledDatasets.filter((k) => k !== ds.key),
+                          })
+                        }
+                      />
+                      <span className="truncate font-medium">{ds.name}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            <label className="flex items-center gap-2 cursor-pointer pt-1">
+              <input
+                type="checkbox"
+                checked={draft.enabled}
+                onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })}
+              />
+              <span>Property Active</span>
+            </label>
+
+            {testResult && (
+              <div
+                className={`rounded-lg px-3 py-2 text-xs flex items-center gap-2 ${
+                  testResult.ok
+                    ? "bg-emerald-500/10 text-[var(--success)]"
+                    : "bg-rose-500/10 text-[var(--danger)]"
+                }`}
+              >
+                {testResult.ok ? (
+                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                ) : (
+                  <XCircle className="h-4 w-4 shrink-0" />
+                )}
+                <span>{testResult.message}</span>
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+            <button
+              type="button"
+              disabled={testingProp}
+              onClick={handleTestModalConnection}
+              className="h-9 px-3.5 rounded-lg border border-[var(--border-strong)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              {testingProp ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Activity className="h-3.5 w-3.5" />
+              )}
+              Test Live Connection
+            </button>
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setModalOpen(false)}
+                className="h-9 px-4 rounded-lg border border-[var(--border-strong)] text-xs font-medium cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingProp}
+                className="h-9 px-4 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {savingProp ? "Saving..." : "Save Property"}
+              </button>
+            </div>
+          </div>
+        </form>
+      </dialog>
+    </AppShell>
+  );
+}

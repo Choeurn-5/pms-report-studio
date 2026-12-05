@@ -1,0 +1,1043 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import {
+  Building2,
+  ChevronDown,
+  Database,
+  Download,
+  FileSpreadsheet,
+  FileText,
+  Layers,
+  Loader2,
+  Printer,
+  RefreshCw,
+  Save,
+  Search,
+  Share2,
+  SlidersHorizontal,
+  Sparkles,
+} from "lucide-react";
+import { AppShell } from "@/components/AppShell";
+import { CustomizeModal } from "@/components/CustomizeModal";
+import { DateRangePicker } from "@/components/DateRangePicker";
+import { ReportCharts } from "@/components/ReportCharts";
+import { ReportTable, type TableColumnSpec } from "@/components/ReportTable";
+import { SaveTemplateDialog } from "@/components/SaveTemplateDialog";
+import { DATASET_DEFINITIONS, DATASET_LIST } from "@/lib/datasets";
+import { resolveDatePreset } from "@/lib/dates";
+import {
+  exportReportDelimited,
+  exportReportJson,
+  exportReportPdf,
+  exportReportXlsx,
+  type ExportPayload,
+} from "@/lib/exporters";
+import { applyCalculatedFields, applyFilterRules } from "@/lib/formula";
+import type {
+  AggregationType,
+  CalculatedFieldDef,
+  DatasetKey,
+  DatePreset,
+  FilterRule,
+  KpiCardConfig,
+  NormalizedRow,
+  PublicPropertyConfig,
+  ReportChartConfig,
+  ReportTemplate,
+} from "@/types/pms";
+
+function computeAggregation(
+  rows: NormalizedRow[],
+  field: string,
+  agg: AggregationType
+): number {
+  if (agg === "count") return rows.length;
+  if (agg === "distinct") {
+    const set = new Set(
+      rows.map((r) => String(r[field] ?? "").trim()).filter(Boolean)
+    );
+    return set.size;
+  }
+  const nums = rows
+    .map((r) => Number(r[field]))
+    .filter((n) => Number.isFinite(n));
+  if (nums.length === 0) return 0;
+  if (agg === "sum") return nums.reduce((a, b) => a + b, 0);
+  if (agg === "avg") return nums.reduce((a, b) => a + b, 0) / nums.length;
+  if (agg === "min") return Math.min(...nums);
+  if (agg === "max") return Math.max(...nums);
+  return 0;
+}
+
+function formatKpiValue(
+  value: number,
+  format: "currency" | "number",
+  currency: string
+): string {
+  if (format === "currency") {
+    return new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: currency || "USD",
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(value);
+  }
+  return new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(value);
+}
+
+const FACET_FIELDS: Record<DatasetKey, string[]> = {
+  combined_ledger: ["entry_type", "shiftname", "paytype", "source", "roomtype"],
+  combined_reservations: ["source", "roomtype", "country", "payment_methods"],
+  combined_shifts: ["shiftname", "staff_user"],
+  paymentsdb: ["paytype", "paymenttype", "staff_user"],
+  reservationdetaileddb: ["source", "roomtype", "country"],
+  FullProductList: ["category_name", "pos_point_name"],
+  chargesdb: ["typeofcharge", "whopays", "tax"],
+  shift_activations: ["shiftname", "staff_user"],
+};
+
+export function ReportWorkspace({
+  mode,
+  initialPropertyId,
+  initialTemplateId,
+}: {
+  mode: "studio" | "portal";
+  initialPropertyId?: string;
+  initialTemplateId?: string;
+}) {
+  const [properties, setProperties] = useState<PublicPropertyConfig[]>([]);
+  const [templates, setTemplates] = useState<ReportTemplate[]>([]);
+  const [selectedPropertyId, setSelectedPropertyId] = useState<string>("");
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string>("");
+
+  // Active report working config
+  const [dataset, setDataset] = useState<DatasetKey>("combined_ledger");
+  const [reportName, setReportName] = useState<string>(
+    "All-in-One PMS Master Report (Combined)"
+  );
+  const [dateField, setDateField] = useState<string>("activity_date");
+  const [datePreset, setDatePreset] = useState<DatePreset>("last_30_days");
+  const [startDate, setStartDate] = useState<string>("");
+  const [endDate, setEndDate] = useState<string>("");
+  const [visibleColumns, setVisibleColumns] = useState<string[]>([]);
+  const [columnAliases, setColumnAliases] = useState<Record<string, string>>({});
+  const [calculatedFields, setCalculatedFields] = useState<CalculatedFieldDef[]>([]);
+  const [filters, setFilters] = useState<FilterRule[]>([]);
+  const [filterLogic, setFilterLogic] = useState<"AND" | "OR">("AND");
+  const [groupBy, setGroupBy] = useState<string | null>(null);
+  const [chart, setChart] = useState<ReportChartConfig>({
+    type: "bar",
+    xField: "paytype",
+    yField: "net_amount",
+    aggregation: "sum",
+  });
+  const [kpis, setKpis] = useState<KpiCardConfig[]>([]);
+
+  // Quick interactive controls
+  const [searchQuery, setSearchQuery] = useState("");
+  const [facetValues, setFacetValues] = useState<Record<string, string>>({});
+  const [maxPages, setMaxPages] = useState<number>(8);
+  const [showCharts, setShowCharts] = useState(true);
+
+  // Data fetching states
+  const [bootLoading, setBootLoading] = useState(true);
+  const [queryLoading, setQueryLoading] = useState(false);
+  const [queryError, setQueryError] = useState<string | null>(null);
+  const [rawRows, setRawRows] = useState<NormalizedRow[]>([]);
+  const [fetchMeta, setFetchMeta] = useState<{
+    pagesFetched: number;
+    totalRawRows: number;
+    truncated: boolean;
+    fetchedAt: string;
+  } | null>(null);
+
+  // Modals / Popovers
+  const [customizeOpen, setCustomizeOpen] = useState(false);
+  const [saveOpen, setSaveOpen] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const selectedProperty = useMemo(
+    () => properties.find((p) => p.id === selectedPropertyId) ?? properties[0],
+    [properties, selectedPropertyId]
+  );
+
+  const datasetDef = DATASET_DEFINITIONS[dataset];
+
+  const applyTemplateToWorkspace = useCallback(
+    (tpl: ReportTemplate, propTimezone?: string) => {
+      setSelectedTemplateId(tpl.id);
+      setDataset(tpl.dataset);
+      setReportName(tpl.name);
+      setDateField(tpl.dateField);
+      setDatePreset(tpl.defaultDatePreset);
+      const resolved = resolveDatePreset(tpl.defaultDatePreset, propTimezone);
+      setStartDate(resolved.startDate);
+      setEndDate(resolved.endDate);
+      setVisibleColumns(tpl.visibleColumns);
+      setColumnAliases(tpl.columnAliases || {});
+      setCalculatedFields(tpl.calculatedFields || []);
+      setFilters(tpl.filters || []);
+      setFilterLogic(tpl.filterLogic || "AND");
+      setGroupBy(tpl.groupBy || null);
+      setChart(tpl.chart);
+      setKpis(tpl.kpis || []);
+      setFacetValues({});
+      setSearchQuery("");
+    },
+    []
+  );
+
+  const switchRawDataset = (nextDataset: DatasetKey) => {
+    const def = DATASET_DEFINITIONS[nextDataset];
+    setSelectedTemplateId("");
+    setDataset(nextDataset);
+    setReportName(`${def.name} (Custom View)`);
+    setDateField(def.defaultDateField);
+    const preset: DatePreset = nextDataset === "FullProductList" ? "all" : "last_30_days";
+    setDatePreset(preset);
+    const resolved = resolveDatePreset(preset, selectedProperty?.timezone);
+    setStartDate(resolved.startDate);
+    setEndDate(resolved.endDate);
+    setVisibleColumns(def.fields.filter((f) => f.defaultVisible).map((f) => f.key));
+    setColumnAliases({});
+    setCalculatedFields([]);
+    setFilters([]);
+    setFilterLogic("AND");
+    setGroupBy(null);
+    setChart({
+      type: "bar",
+      xField: def.fields.find((f) => f.groupable)?.key || def.fields[0].key,
+      yField: def.fields.find((f) => f.aggregatable)?.key || def.fields[0].key,
+      aggregation: "sum",
+    });
+    setKpis([]);
+    setFacetValues({});
+    setSearchQuery("");
+  };
+
+  // Initial load of properties & templates
+  useEffect(() => {
+    let active = true;
+    async function loadBoot() {
+      setBootLoading(true);
+      try {
+        const [propRes, tplRes] = await Promise.all([
+          fetch("/api/properties?enabledOnly=1", { cache: "no-store" }),
+          fetch(`/api/templates${mode === "portal" ? "?clientOnly=1" : ""}`, {
+            cache: "no-store",
+          }),
+        ]);
+        const propJson = (await propRes.json()) as { properties?: PublicPropertyConfig[] };
+        const tplJson = (await tplRes.json()) as { templates?: ReportTemplate[] };
+
+        if (!active) return;
+        const props = propJson.properties ?? [];
+        const tpls = tplJson.templates ?? [];
+        setProperties(props);
+        setTemplates(tpls);
+
+        const pickedProp =
+          props.find((p) => p.id === initialPropertyId) ?? props[0];
+        if (pickedProp) {
+          setSelectedPropertyId(pickedProp.id);
+        }
+
+        const pickedTpl =
+          tpls.find((t) => t.id === initialTemplateId) ?? tpls[0];
+        if (pickedTpl) {
+          applyTemplateToWorkspace(pickedTpl, pickedProp?.timezone);
+        }
+      } catch (err) {
+        if (active) {
+          setQueryError(
+            err instanceof Error ? err.message : "Failed to initialize workspace"
+          );
+        }
+      } finally {
+        if (active) setBootLoading(false);
+      }
+    }
+    loadBoot();
+    return () => {
+      active = false;
+    };
+  }, [mode, initialPropertyId, initialTemplateId, applyTemplateToWorkspace]);
+
+  // Fetch live PMS data whenever property, dataset, date range, or maxPages changes
+  const runQuery = useCallback(async () => {
+    if (!selectedProperty) return;
+    await Promise.resolve();
+    setQueryLoading(true);
+    setQueryError(null);
+    try {
+      const res = await fetch("/api/reports/query", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          propertyId: selectedProperty.id,
+          dataset,
+          startDate: startDate || undefined,
+          endDate: endDate || undefined,
+          dateField,
+          maxPages,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to load report data");
+      }
+      setRawRows(data.rows ?? []);
+      setFetchMeta({
+        pagesFetched: data.pagesFetched ?? 1,
+        totalRawRows: data.totalRawRows ?? 0,
+        truncated: Boolean(data.truncated),
+        fetchedAt: data.fetchedAt ?? new Date().toISOString(),
+      });
+    } catch (err) {
+      setQueryError(err instanceof Error ? err.message : "Query error");
+      setRawRows([]);
+    } finally {
+      setQueryLoading(false);
+    }
+  }, [selectedProperty, dataset, startDate, endDate, dateField, maxPages]);
+
+  useEffect(() => {
+    if (bootLoading || !selectedProperty) return;
+    const timer = setTimeout(() => {
+      void runQuery();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [bootLoading, selectedProperty, runQuery]);
+
+  // Compute calculated fields + filter rules + facets + search
+  const rowsWithCalc = useMemo(
+    () => applyCalculatedFields(rawRows, calculatedFields),
+    [rawRows, calculatedFields]
+  );
+
+  const facetOptions = useMemo(() => {
+    const keys = FACET_FIELDS[dataset] || [];
+    const out: { key: string; label: string; values: { value: string; count: number }[] }[] =
+      [];
+    for (const key of keys) {
+      const counts = new Map<string, number>();
+      for (const r of rowsWithCalc) {
+        const val = String(r[key] ?? "").trim();
+        if (!val || val === "-" || val === "—") continue;
+        counts.set(val, (counts.get(val) ?? 0) + 1);
+      }
+      if (counts.size > 0) {
+        const label =
+          columnAliases[key] ||
+          datasetDef.fields.find((f) => f.key === key)?.label ||
+          key;
+        const values = Array.from(counts.entries())
+          .map(([value, count]) => ({ value, count }))
+          .sort((a, b) => b.count - a.count)
+          .slice(0, 30);
+        out.push({ key, label, values });
+      }
+    }
+    return out;
+  }, [rowsWithCalc, dataset, columnAliases, datasetDef.fields]);
+
+  const filteredRows = useMemo(() => {
+    let current = applyFilterRules(rowsWithCalc, filters, filterLogic);
+
+    for (const [fKey, fVal] of Object.entries(facetValues)) {
+      if (fVal) {
+        current = current.filter(
+          (r) => String(r[fKey] ?? "").trim() === fVal
+        );
+      }
+    }
+
+    const q = searchQuery.trim().toLowerCase();
+    if (q) {
+      current = current.filter((r) =>
+        visibleColumns.some((col) =>
+          String(r[col] ?? "").toLowerCase().includes(q)
+        )
+      );
+    }
+    return current;
+  }, [rowsWithCalc, filters, filterLogic, facetValues, searchQuery, visibleColumns]);
+
+  const activeColumns: TableColumnSpec[] = useMemo(() => {
+    return visibleColumns.map((key) => {
+      const base = datasetDef.fields.find((f) => f.key === key);
+      const calc = calculatedFields.find((c) => c.key === key);
+      return {
+        key,
+        label: columnAliases[key] || base?.label || calc?.label || key,
+        type: base?.type || calc?.type || "string",
+        aggregatable: base?.aggregatable ?? Boolean(calc),
+      };
+    });
+  }, [visibleColumns, datasetDef.fields, calculatedFields, columnAliases]);
+
+  const totalsRow = useMemo(() => {
+    const sums: Record<string, number> = {};
+    for (const col of activeColumns) {
+      if (
+        (col.type === "currency" || col.type === "number" || col.aggregatable) &&
+        col.key !== "id" &&
+        col.key !== "product_id" &&
+        col.key !== "reservation_id" &&
+        col.key !== "shift_id"
+      ) {
+        const total = filteredRows.reduce((acc, r) => {
+          const n = Number(r[col.key]);
+          return Number.isFinite(n) ? acc + n : acc;
+        }, 0);
+        sums[col.key] = Number(total.toFixed(2));
+      }
+    }
+    return sums;
+  }, [activeColumns, filteredRows]);
+
+  const computedKpis = useMemo(() => {
+    const currency = selectedProperty?.currency || "USD";
+    return kpis.map((k) => {
+      const val = computeAggregation(filteredRows, k.field, k.aggregation);
+      return {
+        id: k.id,
+        label: k.label,
+        value: formatKpiValue(val, k.format, currency),
+      };
+    });
+  }, [kpis, filteredRows, selectedProperty?.currency]);
+
+  const dateRangeLabel =
+    startDate || endDate
+      ? `${startDate || "Start"} to ${endDate || "Latest"}`
+      : "All Loaded Records";
+
+  const buildExportPayload = (): ExportPayload => ({
+    title: reportName,
+    propertyName: selectedProperty?.name || "Property",
+    propertyCode: selectedProperty?.code || "PMS",
+    currency: selectedProperty?.currency || "USD",
+    dateRangeLabel,
+    columns: activeColumns.map((c) => ({ key: c.key, label: c.label, type: c.type })),
+    rows: filteredRows,
+    summaryStats: computedKpis.map((k) => ({ label: k.label, value: k.value })),
+    totalsRow,
+  });
+
+  const handleExport = (format: "xlsx" | "csv" | "tsv" | "json" | "pdf" | "print") => {
+    setExportMenuOpen(false);
+    if (format === "print") {
+      window.print();
+      return;
+    }
+    const payload = buildExportPayload();
+    if (format === "xlsx") exportReportXlsx(payload);
+    else if (format === "csv") exportReportDelimited(payload, "csv");
+    else if (format === "tsv") exportReportDelimited(payload, "tsv");
+    else if (format === "json") exportReportJson(payload);
+    else if (format === "pdf") exportReportPdf(payload);
+  };
+
+  const handleSaveTemplate = async (meta: {
+    mode: "update" | "create";
+    name: string;
+    description: string;
+    category: string;
+    propertyIds: string[];
+    clientVisible: boolean;
+  }) => {
+    const existing = templates.find((t) => t.id === selectedTemplateId);
+    const payload: Partial<ReportTemplate> = {
+      id: meta.mode === "update" && existing ? existing.id : undefined,
+      name: meta.name,
+      description: meta.description,
+      category: meta.category,
+      dataset,
+      propertyIds: meta.propertyIds,
+      clientVisible: meta.clientVisible,
+      dateField,
+      defaultDatePreset: datePreset,
+      visibleColumns,
+      columnAliases,
+      calculatedFields,
+      filters,
+      filterLogic,
+      groupBy,
+      sortBy: existing?.sortBy ?? null,
+      chart,
+      kpis,
+    };
+
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    const storedPass = sessionStorage.getItem("studio_admin_passcode");
+    if (storedPass) headers["x-admin-password"] = storedPass;
+
+    const res = await fetch("/api/templates", {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || "Could not save template");
+    }
+    const saved = data.template as ReportTemplate;
+    setTemplates((prev) => {
+      const idx = prev.findIndex((t) => t.id === saved.id);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = saved;
+        return next;
+      }
+      return [saved, ...prev];
+    });
+    setSelectedTemplateId(saved.id);
+    setReportName(saved.name);
+    setToast(`Saved report "${saved.name}"`);
+    setTimeout(() => setToast(null), 3500);
+  };
+
+  const copyPortalShareLink = () => {
+    const url = new URL(window.location.origin + "/portal");
+    if (selectedProperty) url.searchParams.set("property", selectedProperty.id);
+    if (selectedTemplateId) url.searchParams.set("report", selectedTemplateId);
+    navigator.clipboard.writeText(url.toString());
+    setToast("Client portal link copied to clipboard");
+    setTimeout(() => setToast(null), 3000);
+  };
+
+  const propertyTemplates = useMemo(() => {
+    if (!selectedProperty) return templates;
+    return templates.filter(
+      (t) => t.propertyIds.length === 0 || t.propertyIds.includes(selectedProperty.id)
+    );
+  }, [templates, selectedProperty]);
+
+  const currentTemplateObj: ReportTemplate = useMemo(() => {
+    const existing = templates.find((t) => t.id === selectedTemplateId);
+    return (
+      existing ?? {
+        id: "",
+        name: reportName,
+        description: "",
+        category: "Custom",
+        dataset,
+        propertyIds: [],
+        clientVisible: true,
+        dateField,
+        defaultDatePreset: datePreset,
+        visibleColumns,
+        columnAliases,
+        calculatedFields,
+        filters,
+        filterLogic,
+        groupBy,
+        sortBy: null,
+        chart,
+        kpis,
+        createdAt: "",
+        updatedAt: "",
+      }
+    );
+  }, [
+    templates,
+    selectedTemplateId,
+    reportName,
+    dataset,
+    dateField,
+    datePreset,
+    visibleColumns,
+    columnAliases,
+    calculatedFields,
+    filters,
+    filterLogic,
+    groupBy,
+    chart,
+    kpis,
+  ]);
+
+  const propertySelectorSlot =
+    properties.length > 0 ? (
+      <div className="flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 h-8">
+        <span
+          aria-hidden="true"
+          className="h-2 w-2 rounded-full shrink-0"
+          style={{ backgroundColor: selectedProperty?.accentColor || "#0ea5e9" }}
+        />
+        <select
+          aria-label="Active property"
+          value={selectedProperty?.id || ""}
+          onChange={(e) => setSelectedPropertyId(e.target.value)}
+          className="bg-transparent text-xs font-medium text-[var(--text-primary)] focus:outline-none max-w-[170px] truncate"
+        >
+          {properties.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.code} · {p.name}
+            </option>
+          ))}
+        </select>
+      </div>
+    ) : null;
+
+  return (
+    <AppShell rightSlot={propertySelectorSlot}>
+      {toast && (
+        <div
+          role="status"
+          className="no-print fixed bottom-5 right-5 z-50 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] px-4 py-2.5 text-xs font-medium shadow-lg"
+        >
+          {toast}
+        </div>
+      )}
+
+      {!bootLoading && properties.length === 0 ? (
+        <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-10 text-center max-w-xl mx-auto my-8 space-y-4">
+          <div className="mx-auto h-12 w-12 rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center">
+            <Building2 className="h-6 w-6" />
+          </div>
+          <h1 className="text-lg font-semibold">No InnGenius Properties Configured Yet</h1>
+          <p className="text-sm text-[var(--text-secondary)]">
+            Connect your first InnGenius PMS property in the Admin Panel (using its PID
+            and credentials) to start building and exporting custom reports.
+          </p>
+          <Link
+            href="/admin"
+            className="inline-flex items-center justify-center h-9 px-4 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold"
+          >
+            Open Admin Panel
+          </Link>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {/* Top Header & Report Selector */}
+          <div className="no-print rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-3.5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="space-y-1 min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] px-2.5 py-0.5 text-[11px] font-semibold">
+                    {mode === "portal" ? "Client Download Portal" : "Report Studio"}
+                  </span>
+                  <span className="text-xs text-[var(--text-muted)]">
+                    {selectedProperty?.name} ({selectedProperty?.currency})
+                  </span>
+                  {fetchMeta && (
+                    <span className="text-[11px] text-[var(--text-muted)]">
+                      · {filteredRows.length.toLocaleString()} rows
+                      {fetchMeta.truncated
+                        ? ` (sampled ${fetchMeta.pagesFetched} pages — increase depth if needed)`
+                        : ` (${fetchMeta.pagesFetched} page${fetchMeta.pagesFetched === 1 ? "" : "s"})`}
+                    </span>
+                  )}
+                </div>
+                <h1 className="text-lg sm:text-xl font-semibold tracking-tight truncate">
+                  {reportName}
+                </h1>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {mode === "studio" && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setCustomizeOpen(true)}
+                      className="h-9 px-3.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--accent)]" />
+                      Customize
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setSaveOpen(true)}
+                      className="h-9 px-3.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Save className="h-3.5 w-3.5" />
+                      Save Report
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={copyPortalShareLink}
+                      title="Copy client portal link"
+                      className="h-9 px-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Share2 className="h-3.5 w-3.5" />
+                      <span className="hidden sm:inline">Share</span>
+                    </button>
+                  </>
+                )}
+
+                <button
+                  type="button"
+                  onClick={runQuery}
+                  disabled={queryLoading}
+                  className="h-9 px-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${queryLoading ? "animate-spin" : ""}`}
+                  />
+                  Refresh
+                </button>
+
+                {/* Multi-format Export Dropdown */}
+                <div className="relative">
+                  <button
+                    type="button"
+                    aria-expanded={exportMenuOpen}
+                    onClick={() => setExportMenuOpen((v) => !v)}
+                    className="h-9 px-3.5 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-90 cursor-pointer"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Export
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  </button>
+
+                  {exportMenuOpen && (
+                    <div
+                      role="menu"
+                      className="absolute right-0 mt-1.5 w-52 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-xl p-1.5 z-40 space-y-0.5 text-xs"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => handleExport("xlsx")}
+                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-[var(--bg-elevated)] text-left cursor-pointer"
+                      >
+                        <FileSpreadsheet className="h-4 w-4 text-emerald-500" />
+                        <div>
+                          <div className="font-medium">Excel (.xlsx)</div>
+                          <div className="text-[10px] text-[var(--text-muted)]">
+                            Summary + formatted sheet
+                          </div>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => handleExport("pdf")}
+                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-[var(--bg-elevated)] text-left cursor-pointer"
+                      >
+                        <FileText className="h-4 w-4 text-rose-500" />
+                        <div>
+                          <div className="font-medium">PDF Report (.pdf)</div>
+                          <div className="text-[10px] text-[var(--text-muted)]">
+                            Client-ready A4 layout
+                          </div>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => handleExport("csv")}
+                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-[var(--bg-elevated)] text-left cursor-pointer"
+                      >
+                        <FileText className="h-4 w-4 text-sky-500" />
+                        <span>CSV (.csv UTF-8)</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => handleExport("tsv")}
+                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-[var(--bg-elevated)] text-left cursor-pointer"
+                      >
+                        <FileText className="h-4 w-4 text-indigo-500" />
+                        <span>TSV (.tsv)</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => handleExport("json")}
+                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-[var(--bg-elevated)] text-left cursor-pointer"
+                      >
+                        <Database className="h-4 w-4 text-amber-500" />
+                        <span>JSON (.json)</span>
+                      </button>
+                      <hr className="border-[var(--border-subtle)] my-1" />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => handleExport("print")}
+                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-[var(--bg-elevated)] text-left cursor-pointer"
+                      >
+                        <Printer className="h-4 w-4 text-[var(--text-secondary)]" />
+                        <span>Print / System PDF</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Saved Reports + Dataset Switcher Row */}
+            <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-[var(--border-subtle)]">
+              <div className="flex items-center gap-1.5 text-xs">
+                <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
+                <span className="font-medium text-[var(--text-secondary)]">Report:</span>
+                <select
+                  aria-label="Select saved report"
+                  value={selectedTemplateId}
+                  onChange={(e) => {
+                    const tpl = propertyTemplates.find((t) => t.id === e.target.value);
+                    if (tpl) applyTemplateToWorkspace(tpl, selectedProperty?.timezone);
+                  }}
+                  className="h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium max-w-[260px]"
+                >
+                  {!selectedTemplateId && <option value="">Custom Ad-Hoc View</option>}
+                  {propertyTemplates.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.category ? `[${t.category}] ` : ""}
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {mode === "studio" && (
+                <div className="flex items-center gap-1.5 text-xs">
+                  <Database className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                  <span className="font-medium text-[var(--text-secondary)]">Dataset:</span>
+                  <select
+                    aria-label="Select InnGenius dataset"
+                    value={dataset}
+                    onChange={(e) => switchRawDataset(e.target.value as DatasetKey)}
+                    className="h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium"
+                  >
+                    {DATASET_LIST.map((ds) => (
+                      <option key={ds.key} value={ds.key}>
+                        {ds.name} ({ds.key})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {mode === "studio" && (
+                <div className="flex items-center gap-1.5 text-xs">
+                  <Layers className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                  <select
+                    aria-label="Group rows by column"
+                    value={groupBy ?? ""}
+                    onChange={(e) => setGroupBy(e.target.value || null)}
+                    className="h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium"
+                  >
+                    <option value="">Flat Rows (No Grouping)</option>
+                    {datasetDef.fields
+                      .filter((f) => f.groupable)
+                      .map((f) => (
+                        <option key={f.key} value={f.key}>
+                          Group by: {columnAliases[f.key] || f.label}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              )}
+
+              <div className="flex items-center gap-1.5 text-xs ml-auto">
+                <span className="text-[var(--text-muted)] hidden sm:inline">Fetch Depth:</span>
+                <select
+                  aria-label="Maximum API pages to fetch"
+                  value={maxPages}
+                  onChange={(e) => setMaxPages(Number(e.target.value))}
+                  className="h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2 text-xs"
+                >
+                  <option value={3}>Fast (3 pages)</option>
+                  <option value={8}>Standard (8 pages)</option>
+                  <option value={15}>Deep (15 pages)</option>
+                  <option value={25}>Max (25 pages)</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Date Picker + Search + Quick Facet Filters */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
+              <DateRangePicker
+                preset={datePreset}
+                startDate={startDate}
+                endDate={endDate}
+                dateField={dateField}
+                dateFields={datasetDef.dateFields}
+                timeZone={selectedProperty?.timezone}
+                onDateFieldChange={(nextField) => setDateField(nextField)}
+                onChange={(next) => {
+                  setDatePreset(next.preset);
+                  setStartDate(next.startDate);
+                  setEndDate(next.endDate);
+                }}
+              />
+
+              <div className="flex flex-wrap items-center gap-2">
+                {facetOptions.map((facet) => (
+                  <select
+                    key={facet.key}
+                    aria-label={`Filter by ${facet.label}`}
+                    value={facetValues[facet.key] || ""}
+                    onChange={(e) =>
+                      setFacetValues((prev) => ({
+                        ...prev,
+                        [facet.key]: e.target.value,
+                      }))
+                    }
+                    className="h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 text-xs max-w-[165px]"
+                  >
+                    <option value="">All {facet.label}</option>
+                    {facet.values.map((v) => (
+                      <option key={v.value} value={v.value}>
+                        {v.value} ({v.count})
+                      </option>
+                    ))}
+                  </select>
+                ))}
+
+                <div className="relative">
+                  <Search
+                    className="h-3.5 w-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="search"
+                    aria-label="Search visible rows"
+                    placeholder="Quick search..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    className="h-8 w-44 sm:w-52 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] pl-8 pr-2.5 text-xs"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Print-only Header */}
+          <div className="hidden print:block pb-3 border-b border-[var(--border-strong)]">
+            <h1 className="text-xl font-bold">{reportName}</h1>
+            <p className="text-xs text-[var(--text-secondary)]">
+              {selectedProperty?.name} ({selectedProperty?.code}) · {dateRangeLabel} ·{" "}
+              {filteredRows.length} rows
+            </p>
+          </div>
+
+          {/* Error Banner */}
+          {queryError && (
+            <div
+              role="alert"
+              className="rounded-xl border border-[var(--danger)]/40 bg-[var(--danger)]/10 px-4 py-3 text-xs text-[var(--danger)] flex items-center justify-between gap-3"
+            >
+              <span>{queryError}</span>
+              <button
+                type="button"
+                onClick={runQuery}
+                className="underline font-semibold cursor-pointer"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
+          {/* KPI Strip */}
+          {computedKpis.length > 0 && (
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              {computedKpis.map((kpi) => (
+                <div
+                  key={kpi.id}
+                  className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3"
+                >
+                  <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                    {kpi.label}
+                  </div>
+                  <div className="text-lg sm:text-xl font-semibold tracking-tight mt-0.5 font-mono tabular-nums">
+                    {kpi.value}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Chart Panel */}
+          {chart.type !== "none" && (
+            <div className="space-y-2">
+              <div className="no-print flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={() => setShowCharts((v) => !v)}
+                  className="text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  {showCharts ? "Hide chart" : "Show chart"}
+                </button>
+              </div>
+              {showCharts && (
+                <ReportCharts
+                  rows={filteredRows}
+                  chart={chart}
+                  xLabel={
+                    columnAliases[chart.xField] ||
+                    datasetDef.fields.find((f) => f.key === chart.xField)?.label ||
+                    chart.xField
+                  }
+                  yLabel={
+                    columnAliases[chart.yField] ||
+                    datasetDef.fields.find((f) => f.key === chart.yField)?.label ||
+                    chart.yField
+                  }
+                  currency={selectedProperty?.currency || "USD"}
+                />
+              )}
+            </div>
+          )}
+
+          {/* Main Data Table */}
+          {queryLoading ? (
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] py-16 flex flex-col items-center justify-center gap-2 text-xs text-[var(--text-secondary)]">
+              <Loader2 className="h-5 w-5 animate-spin text-[var(--accent)]" />
+              <span>Fetching live data from InnGenius PMS...</span>
+            </div>
+          ) : (
+            <ReportTable
+              caption={`${reportName} — ${selectedProperty?.name || ""}`}
+              rows={filteredRows}
+              columns={activeColumns}
+              currency={selectedProperty?.currency || "USD"}
+              groupBy={groupBy}
+              totalsRow={totalsRow}
+            />
+          )}
+        </div>
+      )}
+
+      <CustomizeModal
+        key={customizeOpen ? "cust-open" : "cust-closed"}
+        open={customizeOpen}
+        onClose={() => setCustomizeOpen(false)}
+        datasetDef={datasetDef}
+        visibleColumns={visibleColumns}
+        columnAliases={columnAliases}
+        calculatedFields={calculatedFields}
+        filters={filters}
+        filterLogic={filterLogic}
+        chart={chart}
+        kpis={kpis}
+        onApply={(next) => {
+          setVisibleColumns(next.visibleColumns);
+          setColumnAliases(next.columnAliases);
+          setCalculatedFields(next.calculatedFields);
+          setFilters(next.filters);
+          setFilterLogic(next.filterLogic);
+          setChart(next.chart);
+          setKpis(next.kpis);
+        }}
+      />
+
+      <SaveTemplateDialog
+        key={saveOpen ? "save-open" : "save-closed"}
+        open={saveOpen}
+        onClose={() => setSaveOpen(false)}
+        properties={properties}
+        initialTemplate={currentTemplateObj}
+        isExisting={Boolean(selectedTemplateId)}
+        onSave={handleSaveTemplate}
+      />
+    </AppShell>
+  );
+}

@@ -1,36 +1,52 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Report Studio — Multi-Property InnGenius PMS Analytics
 
-## Getting Started
+A customizable reporting studio, multi-property admin panel, and client download portal built with **Next.js (App Router)**, **TypeScript**, **Tailwind CSS**, **TanStack Table**, **Recharts**, **SheetJS (`xlsx`)**, and **jsPDF**.
 
-First, run the development server:
+## Features
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+- **5 Live InnGenius PMS Datasets**:
+  - `paymentsdb` — Funds Transactions (collect, deposit, withdraw, net flow, payment methods)
+  - `reservationdetaileddb` — Detailed Reservation List (check-in/out, nights, room types, OTA sources, ADR, balance)
+  - `FullProductList` — Full Product List (POS outlets, categories, pricing ex/incl tax, tax rates)
+  - `chargesdb` — Product & Service Transactions (room rates, service charges, taxes, qty, folio links)
+  - `shift_activations` — Shift Start / Ends (front desk & POS shifts, operators)
+- **Customizable Report Builder (`/`)**:
+  - Toggle, reorder, and rename any column header
+  - Create calculated formula columns (e.g., `collect - withdraw`, `avg_rate * nights`) without Excel
+  - Date Range Picker with presets (`Today`, `Yesterday`, `7D`, `30D`, `MTD`, `Last Mo`, `YTD`, `All`), calendar inputs, date-field selector, and period shifting
+  - Quick search, dynamic facet filters, and multi-rule `AND` / `OR` filter builder
+  - Grouping & summary mode with expandable detail rows and grand totals
+  - Customizable KPI cards and interactive charts (Bar, Line, Area, Donut/Pie)
+  - Save unlimited custom report templates scoped to specific properties or all properties
+- **Client Download Portal (`/portal`)**:
+  - Clean, client-facing portal to select property & published report, filter dates, and download in **Excel (`.xlsx`)**, **PDF (`.pdf`)**, **CSV (`.csv`)**, **TSV (`.tsv`)**, **JSON (`.json`)**, or **Print**
+- **Multi-Property Admin Panel (`/admin`)**:
+  - Add, edit, disable, or delete multiple InnGenius properties (each with its own `pid`, credentials, currency, and timezone)
+  - Live connection tester per property
+  - Template visibility & duplication controls
+  - JSON Backup / Restore & Vercel storage diagnostics
+- **Light, Dark, and System Theme**:
+  - Respects OS color scheme by default with zero-flash theme persistence (`Auto` / `Light` / `Dark`)
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Local Development
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+1. Copy `.env.example` to `.env.local` and configure `STUDIO_SECRET` (and optionally `PMS_PROPERTIES_JSON` or add properties in `/admin`):
+   ```bash
+   cp .env.example .env.local
+   ```
+2. Install dependencies & run the dev server:
+   ```bash
+   npm install
+   npm run dev
+   ```
+3. Open [http://localhost:3000](http://localhost:3000)
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Deploying to Vercel
 
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+1. Push this repository to GitHub/GitLab/Bitbucket and import it into Vercel.
+2. In **Vercel → Settings → Environment Variables**, configure:
+   - `STUDIO_SECRET`: a strong random string used to encrypt stored property passwords.
+   - `ADMIN_PASSWORD` *(recommended)*: passcode required to add/edit properties or save templates in `/admin` and `/`.
+   - **Persistent Storage (recommended for multi-property & custom templates):** Connect **Upstash Redis / Vercel KV** from the Vercel Marketplace so `KV_REST_API_URL` and `KV_REST_API_TOKEN` are set automatically.
+   - *(Optional)* `PMS_PROPERTIES_JSON`: pre-seed properties directly via env var (wrapped in single quotes if testing locally).
+3. Deploy! Clients can visit `/portal` (or a direct share link `/portal?property=...&report=...`) to filter and download their reports.

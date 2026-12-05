@@ -1,0 +1,100 @@
+import { NextRequest, NextResponse } from "next/server";
+import { isAdminAuthorized } from "@/lib/admin-auth";
+import { encryptSecret } from "@/lib/crypto";
+import { readStore, toPublicProperty, writeStore } from "@/lib/storage";
+import type { DatasetKey, PropertyConfig } from "@/types/pms";
+
+const ALL_DATASETS: DatasetKey[] = [
+  "paymentsdb",
+  "reservationdetaileddb",
+  "FullProductList",
+  "chargesdb",
+  "shift_activations",
+];
+
+export async function GET(req: NextRequest) {
+  const { store, health } = await readStore();
+  const enabledOnly = req.nextUrl.searchParams.get("enabledOnly") === "1";
+  const list = enabledOnly
+    ? store.properties.filter((p) => p.enabled)
+    : store.properties;
+
+  return NextResponse.json({
+    properties: list.map(toPublicProperty),
+    health,
+  });
+}
+
+export async function POST(req: NextRequest) {
+  if (!isAdminAuthorized(req)) {
+    return NextResponse.json({ error: "Invalid or missing admin passcode" }, { status: 401 });
+  }
+
+  const body = (await req.json()) as Partial<PropertyConfig> & {
+    password?: string;
+  };
+
+  if (!body.name?.trim() || !body.pid?.trim() || !body.username?.trim()) {
+    return NextResponse.json(
+      { error: "Property name, InnGenius PID, and username are required." },
+      { status: 400 }
+    );
+  }
+
+  const { store } = await readStore();
+  const now = new Date().toISOString();
+  const existingIdx = body.id
+    ? store.properties.findIndex((p) => p.id === body.id)
+    : -1;
+  const existing = existingIdx >= 0 ? store.properties[existingIdx] : undefined;
+
+  const passwordEncrypted = body.password?.trim()
+    ? encryptSecret(body.password.trim())
+    : existing?.passwordEncrypted || "";
+
+  if (!passwordEncrypted) {
+    return NextResponse.json(
+      { error: "Password is required for a new property." },
+      { status: 400 }
+    );
+  }
+
+  const nextProp: PropertyConfig = {
+    id: existing?.id || body.id || `prop-${crypto.randomUUID().slice(0, 8)}`,
+    name: body.name.trim(),
+    code: (body.code?.trim() || body.name.trim().slice(0, 6)).toUpperCase(),
+    pid: body.pid.trim(),
+    baseUrl:
+      body.baseUrl?.trim() || "https://app.inngeniuspms.com/hoteldesk/db.jsp",
+    username: body.username.trim(),
+    passwordEncrypted,
+    currency: body.currency?.trim() || "USD",
+    timezone: body.timezone?.trim() || "Asia/Phnom_Penh",
+    accentColor: body.accentColor?.trim() || "#0ea5e9",
+    enabled: body.enabled !== false,
+    enabledDatasets:
+      Array.isArray(body.enabledDatasets) && body.enabledDatasets.length > 0
+        ? body.enabledDatasets
+        : ALL_DATASETS,
+    notes: body.notes?.trim() || "",
+    createdAt: existing?.createdAt || now,
+    updatedAt: now,
+  };
+
+  const nextProperties = [...store.properties];
+  if (existingIdx >= 0) {
+    nextProperties[existingIdx] = nextProp;
+  } else {
+    nextProperties.push(nextProp);
+  }
+
+  const health = await writeStore({
+    ...store,
+    properties: nextProperties,
+  });
+
+  return NextResponse.json({
+    property: toPublicProperty(nextProp),
+    health,
+  });
+}
