@@ -39,17 +39,21 @@ async function kvGet(url: string, token: string): Promise<StudioStore | null> {
   if (!res.ok) return null;
   const data = (await res.json()) as { result?: string | null };
   if (!data.result) return null;
-  return JSON.parse(data.result) as StudioStore;
+  const parsed = JSON.parse(data.result) as unknown;
+  if (typeof parsed === "string") {
+    return JSON.parse(parsed) as StudioStore;
+  }
+  return parsed as StudioStore;
 }
 
 async function kvSet(url: string, token: string, store: StudioStore): Promise<void> {
-  const res = await fetch(`${url}/set/${encodeURIComponent(KV_KEY)}`, {
+  const res = await fetch(url, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify(JSON.stringify(store)),
+    body: JSON.stringify(["SET", KV_KEY, JSON.stringify(store)]),
     cache: "no-store",
   });
   if (!res.ok) {
