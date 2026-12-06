@@ -117,8 +117,13 @@ export async function POST(req: NextRequest) {
 
   return NextResponse.json({
     property: toPublicProperty(nextProp, {
-      includeSealed: true,
-      source: health.persistent ? "local" : "browser",
+      includeSealed: !health.persistent,
+      source:
+        health.mode === "firestore"
+          ? "firestore"
+          : health.persistent
+            ? "local"
+            : "browser",
     }),
     health,
   });

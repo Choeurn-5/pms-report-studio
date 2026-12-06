@@ -34,8 +34,10 @@ yarn-error.log*
 .env*
 !.env.example
 
-# local studio store
+# local studio store & firebase service account keys
 /.data/
+*firebase-adminsdk*.json
+firebase-service-account.json
 
 # vercel
 .vercel

@@ -243,14 +243,20 @@ export function ReportWorkspace({
             cache: "no-store",
           }),
         ]);
-        const propJson = (await propRes.json()) as { properties?: PublicPropertyConfig[] };
+        const propJson = (await propRes.json()) as {
+          properties?: PublicPropertyConfig[];
+          health?: { persistent?: boolean };
+        };
         const tplJson = (await tplRes.json()) as { templates?: ReportTemplate[] };
 
         if (!active) return;
-        let props = mergeProperties(
-          propJson.properties ?? [],
-          loadBrowserProperties().filter((p) => p.enabled)
-        );
+        const isDurable = Boolean(propJson.health?.persistent);
+        let props = isDurable
+          ? (propJson.properties ?? [])
+          : mergeProperties(
+              propJson.properties ?? [],
+              loadBrowserProperties().filter((p) => p.enabled)
+            );
         if (initialPropertyToken) {
           try {
             const inspectRes = await fetch("/api/properties/inspect", {
@@ -271,12 +277,14 @@ export function ReportWorkspace({
           }
         }
 
-        let tpls = mergeTemplates(
-          tplJson.templates ?? [],
-          loadBrowserTemplates().filter((t) =>
-            mode === "portal" ? t.clientVisible : true
-          )
-        );
+        let tpls = isDurable
+          ? (tplJson.templates ?? [])
+          : mergeTemplates(
+              tplJson.templates ?? [],
+              loadBrowserTemplates().filter((t) =>
+                mode === "portal" ? t.clientVisible : true
+              )
+            );
         const decodedSharedTpl = decodeShareTemplate(initialEncodedReport);
         if (decodedSharedTpl) {
           tpls = mergeTemplates(tpls, [decodedSharedTpl]);
@@ -547,7 +555,9 @@ export function ReportWorkspace({
       throw new Error(data.error || "Could not save template");
     }
     const saved = data.template as ReportTemplate;
-    saveBrowserTemplate(saved);
+    if (!data.health?.persistent) {
+      saveBrowserTemplate(saved);
+    }
     setTemplates((prev) => {
       const idx = prev.findIndex((t) => t.id === saved.id);
       if (idx >= 0) {
@@ -615,23 +625,27 @@ export function ReportWorkspace({
         url.searchParams.set("property", selectedProperty.id);
       }
     }
-    const shareTpl: ReportTemplate = {
-      ...currentTemplateObj,
-      id: selectedTemplateId || "shared-custom",
-      name: reportName,
-      dataset,
-      dateField,
-      defaultDatePreset: datePreset,
-      visibleColumns,
-      columnAliases,
-      calculatedFields,
-      filters,
-      filterLogic,
-      groupBy,
-      chart,
-      kpis,
-    };
-    url.searchParams.set("r", encodeShareTemplate(shareTpl));
+    if (selectedTemplateId && !selectedProperty?.sealedToken) {
+      url.searchParams.set("report", selectedTemplateId);
+    } else {
+      const shareTpl: ReportTemplate = {
+        ...currentTemplateObj,
+        id: selectedTemplateId || "shared-custom",
+        name: reportName,
+        dataset,
+        dateField,
+        defaultDatePreset: datePreset,
+        visibleColumns,
+        columnAliases,
+        calculatedFields,
+        filters,
+        filterLogic,
+        groupBy,
+        chart,
+        kpis,
+      };
+      url.searchParams.set("r", encodeShareTemplate(shareTpl));
+    }
     navigator.clipboard.writeText(url.toString());
     setToast("Client portal link copied to clipboard");
     setTimeout(() => setToast(null), 3000);

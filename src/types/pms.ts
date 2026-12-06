@@ -69,7 +69,7 @@ export interface PublicPropertyConfig {
   username: string;
   hasPassword: boolean;
   sealedToken?: string;
-  source?: "env" | "local" | "browser";
+  source?: "firestore" | "env" | "local" | "browser";
   currency: string;
   timezone: string;
   accentColor: string;
@@ -164,8 +164,10 @@ export interface ReportTemplate {
 export type NormalizedRow = Record<string, string | number | boolean | null>;
 
 export interface StorageHealth {
-  mode: "local-file" | "stateless";
+  mode: "firestore" | "local-file" | "stateless";
   persistent: boolean;
   adminAuthEnabled: boolean;
   envSeededCount: number;
+  firestoreConfigured?: boolean;
+  firestoreError?: string;
 }

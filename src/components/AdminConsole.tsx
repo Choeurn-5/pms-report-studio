@@ -130,16 +130,16 @@ export function AdminConsole() {
       ]);
       const propJson = await propRes.json();
       const tplJson = await tplRes.json();
-      const mergedProps = mergeProperties(
-        propJson.properties ?? [],
-        loadBrowserProperties()
-      );
-      const mergedTpls = mergeTemplates(
-        tplJson.templates ?? [],
-        loadBrowserTemplates()
-      );
+      const serverHealth = (propJson.health ?? null) as StorageHealth | null;
+      const isDurable = Boolean(serverHealth?.persistent);
+      const mergedProps = isDurable
+        ? (propJson.properties ?? [])
+        : mergeProperties(propJson.properties ?? [], loadBrowserProperties());
+      const mergedTpls = isDurable
+        ? (tplJson.templates ?? [])
+        : mergeTemplates(tplJson.templates ?? [], loadBrowserTemplates());
       setProperties(mergedProps);
-      setHealth(propJson.health ?? null);
+      setHealth(serverHealth);
       setTemplates(mergedTpls);
     } catch (err) {
       setErrorBanner(
@@ -263,7 +263,9 @@ export function AdminConsole() {
         }));
       }
       if (data.health) setHealth(data.health as StorageHealth);
-      saveBrowserProperty(savedProp);
+      if (!data.health?.persistent) {
+        saveBrowserProperty(savedProp);
+      }
       setProperties((prev) => {
         const idx = prev.findIndex((p) => p.id === savedProp.id);
         if (idx >= 0) {
@@ -525,20 +527,36 @@ export function AdminConsole() {
           </div>
         )}
 
-        {health && !health.persistent && (
+        {health?.firestoreError && (
+          <div
+            role="alert"
+            className="rounded-xl border border-[var(--warning)]/50 bg-[var(--warning)]/10 px-4 py-3 text-xs text-[var(--text-primary)] space-y-1"
+          >
+            <div className="font-semibold text-[var(--warning)]">
+              Cloud Firestore Permission Needed
+            </div>
+            <p className="text-[var(--text-secondary)]">
+              Firebase credentials were loaded, but Firestore returned:{" "}
+              <code>{health.firestoreError}</code>. Grant the{" "}
+              <strong>Cloud Datastore User</strong> role to your{" "}
+              <code>firebase-adminsdk-fbsvc@...</code> service account in Google Cloud IAM,
+              then click Refresh.
+            </p>
+          </div>
+        )}
+
+        {health && !health.persistent && !health.firestoreError && (
           <div
             role="status"
             className="rounded-xl border border-[var(--accent)]/35 bg-[var(--accent-soft)]/50 px-4 py-3 text-xs text-[var(--text-primary)] space-y-1"
           >
             <div className="font-semibold text-[var(--accent)]">
-              Zero-Database Stateless Mode Active
+              Browser Fallback Mode Active (No Cloud Firestore Env Set)
             </div>
             <p className="text-[var(--text-secondary)]">
-              Hotels & custom reports you save here are encrypted with{" "}
-              <code>STUDIO_SECRET</code> and saved in your browser automatically. Use{" "}
-              <strong>Share Link</strong> on any hotel card to send a client their own
-              live portal link, or click <strong>Copy PMS_PROPERTIES_JSON</strong> under{" "}
-              <em>Vercel & Storage</em> to publish all hotels globally via Vercel Env.
+              Add <code>FIREBASE_SERVICE_ACCOUNT_BASE64</code> and{" "}
+              <code>STUDIO_SECRET</code> in Vercel Environment Variables to persist all
+              hotels and custom reports permanently in Cloud Firestore across all users.
             </p>
           </div>
         )}
@@ -817,13 +835,19 @@ export function AdminConsole() {
                   </strong>
                 </div>
                 <div className="flex items-center justify-between rounded-lg bg-[var(--bg-elevated)] px-3 py-2">
-                  <span>Server File Persistence</span>
+                  <span>Cloud / Disk Persistence</span>
                   <strong
                     className={
-                      health?.persistent ? "text-[var(--success)]" : "text-[var(--accent)]"
+                      health?.mode === "firestore" || health?.persistent
+                        ? "text-[var(--success)]"
+                        : "text-[var(--warning)]"
                     }
                   >
-                    {health?.persistent ? "Local Disk (.data)" : "Zero-DB (Browser + Env + Links)"}
+                    {health?.mode === "firestore"
+                      ? "Connected (Firebase Cloud Firestore)"
+                      : health?.persistent
+                        ? "Local Disk (.data)"
+                        : "Stateless Browser Fallback"}
                   </strong>
                 </div>
                 <div className="flex items-center justify-between rounded-lg bg-[var(--bg-elevated)] px-3 py-2">
@@ -834,22 +858,20 @@ export function AdminConsole() {
 
               <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5 text-xs space-y-1.5">
                 <div className="font-semibold text-[var(--text-primary)]">
-                  Zero-Database Vercel Guide
+                  Firebase + Vercel Production Setup
                 </div>
                 <ol className="list-decimal pl-4 space-y-1 text-[var(--text-secondary)]">
                   <li>
-                    Set <code>STUDIO_SECRET</code> (any random 32+ char string) in Vercel
-                    Environment Variables so property credentials & share links stay
-                    encrypted.
+                    Set <code>FIREBASE_SERVICE_ACCOUNT_BASE64</code> in Vercel Environment
+                    Variables so all hotels and custom reports persist in Cloud Firestore.
                   </li>
                   <li>
-                    Add hotels right here in <code>/admin</code> (saved encrypted in your
-                    browser) and use <strong>Client Link</strong> to share a hotel portal,
-                    or click <strong>Copy PMS_PROPERTIES_JSON</strong> to publish all
-                    hotels globally in Vercel Env.
+                    Set <code>STUDIO_SECRET</code> (random 32+ char string) to encrypt
+                    InnGenius passwords stored in Firestore.
                   </li>
                   <li>
-                    Optionally set <code>ADMIN_PASSWORD</code> to lock admin edits.
+                    Optionally set <code>ADMIN_PASSWORD</code> to lock admin edits, and
+                    share <code>/portal?property=...</code> links with your clients.
                   </li>
                 </ol>
               </div>

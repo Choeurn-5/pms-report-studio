@@ -1,7 +1,9 @@
 import fs from "fs/promises";
 import path from "path";
+import type { Firestore } from "firebase-admin/firestore";
 import { encryptSecret, sealJson } from "@/lib/crypto";
 import { DEFAULT_REPORT_TEMPLATES } from "@/lib/datasets";
+import { getAdminFirestore, isFirestoreConfigured } from "@/lib/firebase-admin";
 import type {
   DatasetKey,
   PropertyConfig,
@@ -14,6 +16,9 @@ interface StudioStore {
   properties: PropertyConfig[];
   templates: ReportTemplate[];
 }
+
+const PROPERTIES_COLLECTION = "studio_properties";
+const TEMPLATES_COLLECTION = "studio_templates";
 
 const ALL_DATASETS: DatasetKey[] = [
   "paymentsdb",
@@ -63,6 +68,74 @@ export function parseEnvProperties(): PropertyConfig[] {
   } catch {
     return [];
   }
+}
+
+async function withFirestoreRetry<T>(fn: () => Promise<T>, retries = 2): Promise<T> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      if (attempt < retries) {
+        await new Promise((r) => setTimeout(r, 250 * (attempt + 1)));
+      }
+    }
+  }
+  throw lastErr;
+}
+
+async function firestoreReadStore(db: Firestore): Promise<StudioStore> {
+  const [propSnap, tplSnap] = await withFirestoreRetry(() =>
+    Promise.all([
+      db.collection(PROPERTIES_COLLECTION).get(),
+      db.collection(TEMPLATES_COLLECTION).get(),
+    ])
+  );
+
+  const properties = propSnap.docs.map((d) => d.data() as PropertyConfig);
+  properties.sort((a, b) => (a.createdAt || "").localeCompare(b.createdAt || ""));
+
+  const templates = tplSnap.docs.map((d) => d.data() as ReportTemplate);
+  templates.sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""));
+
+  return { properties, templates };
+}
+
+async function firestoreWriteStore(db: Firestore, store: StudioStore): Promise<void> {
+  await withFirestoreRetry(async () => {
+    const [existingProps, existingTpls] = await Promise.all([
+      db.collection(PROPERTIES_COLLECTION).select().get(),
+      db.collection(TEMPLATES_COLLECTION).select().get(),
+    ]);
+
+    const keepPropIds = new Set(store.properties.map((p) => p.id));
+    const keepTplIds = new Set(store.templates.map((t) => t.id));
+
+    const batch = db.batch();
+
+    for (const doc of existingProps.docs) {
+      if (!keepPropIds.has(doc.id)) {
+        batch.delete(doc.ref);
+      }
+    }
+    for (const prop of store.properties) {
+      const ref = db.collection(PROPERTIES_COLLECTION).doc(prop.id);
+      batch.set(ref, prop);
+    }
+
+    for (const doc of existingTpls.docs) {
+      if (!keepTplIds.has(doc.id)) {
+        batch.delete(doc.ref);
+      }
+    }
+    for (const tpl of store.templates) {
+      const ref = db.collection(TEMPLATES_COLLECTION).doc(tpl.id);
+      batch.set(ref, tpl);
+    }
+
+    await batch.commit();
+  });
 }
 
 async function readLocalFile(): Promise<{
@@ -125,8 +198,32 @@ export async function readStore(): Promise<{
 }> {
   const envSeededCount = parseEnvProperties().length;
   const adminAuthEnabled = Boolean(process.env.ADMIN_PASSWORD);
-  const { store, writable } = await readLocalFile();
+  const firestoreConfigured = isFirestoreConfigured();
+  let firestoreError: string | undefined;
 
+  if (firestoreConfigured) {
+    const db = getAdminFirestore();
+    if (db) {
+      try {
+        const fsStore = await firestoreReadStore(db);
+        return {
+          store: mergeWithDefaults(fsStore),
+          health: {
+            mode: "firestore",
+            persistent: true,
+            adminAuthEnabled,
+            envSeededCount,
+            firestoreConfigured: true,
+          },
+        };
+      } catch (err) {
+        firestoreError =
+          err instanceof Error ? err.message : "Firestore connection error";
+      }
+    }
+  }
+
+  const { store, writable } = await readLocalFile();
   return {
     store: mergeWithDefaults(store),
     health: {
@@ -134,6 +231,8 @@ export async function readStore(): Promise<{
       persistent: writable,
       adminAuthEnabled,
       envSeededCount,
+      firestoreConfigured,
+      firestoreError,
     },
   };
 }
@@ -141,19 +240,38 @@ export async function readStore(): Promise<{
 export async function writeStore(store: StudioStore): Promise<StorageHealth> {
   const envSeededCount = parseEnvProperties().length;
   const adminAuthEnabled = Boolean(process.env.ADMIN_PASSWORD);
-  const wrote = await writeLocalFile(store);
+  const firestoreConfigured = isFirestoreConfigured();
 
+  if (firestoreConfigured) {
+    const db = getAdminFirestore();
+    if (db) {
+      await firestoreWriteStore(db, store);
+      return {
+        mode: "firestore",
+        persistent: true,
+        adminAuthEnabled,
+        envSeededCount,
+        firestoreConfigured: true,
+      };
+    }
+  }
+
+  const wrote = await writeLocalFile(store);
   return {
     mode: wrote ? "local-file" : "stateless",
     persistent: wrote,
     adminAuthEnabled,
     envSeededCount,
+    firestoreConfigured,
   };
 }
 
 export function toPublicProperty(
   p: PropertyConfig,
-  options?: { includeSealed?: boolean; source?: "env" | "local" | "browser" }
+  options?: {
+    includeSealed?: boolean;
+    source?: "firestore" | "env" | "local" | "browser";
+  }
 ): PublicPropertyConfig {
   return {
     id: p.id,
