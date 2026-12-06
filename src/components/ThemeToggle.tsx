@@ -22,11 +22,13 @@ function subscribeTheme(onChange: () => void) {
 function getStoredChoice(): ThemeChoice {
   try {
     const stored = localStorage.getItem("color-scheme");
-    if (stored === "light" || stored === "dark") return stored;
+    if (stored === "system" || stored === "light" || stored === "dark") {
+      return stored;
+    }
   } catch {
     // ignore
   }
-  return "system";
+  return "light";
 }
 
 function getSystemDark(): boolean {
@@ -39,7 +41,7 @@ function applyScheme(choice: ThemeChoice) {
     meta.setAttribute("content", choice === "system" ? "light dark" : choice);
   }
   try {
-    if (choice === "system") {
+    if (choice === "light") {
       localStorage.removeItem("color-scheme");
     } else {
       localStorage.setItem("color-scheme", choice);
@@ -54,7 +56,7 @@ export function ThemeToggle() {
   const choice = useSyncExternalStore<ThemeChoice>(
     subscribeTheme,
     getStoredChoice,
-    () => "system"
+    () => "light"
   );
   const systemDark = useSyncExternalStore<boolean>(
     subscribeTheme,
@@ -63,14 +65,14 @@ export function ThemeToggle() {
   );
 
   const options: { id: ThemeChoice; label: string; title: string; icon: typeof Sun }[] = [
+    { id: "light", label: "Light", title: "Light mode (Default)", icon: Sun },
+    { id: "dark", label: "Dark", title: "Dark mode", icon: Moon },
     {
       id: "system",
       label: "Auto",
       title: `System (${systemDark ? "Currently dark" : "Currently light"})`,
       icon: Monitor,
     },
-    { id: "light", label: "Light", title: "Light mode", icon: Sun },
-    { id: "dark", label: "Dark", title: "Dark mode", icon: Moon },
   ];
 
   return (

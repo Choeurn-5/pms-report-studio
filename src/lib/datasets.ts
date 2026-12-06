@@ -1,7 +1,9 @@
 import { diffDaysYmd, extractYmd } from "@/lib/dates";
 import type {
+  ColumnType,
   CombinedDatasetKey,
   DatasetDefinition,
+  DatasetFieldDef,
   DatasetKey,
   NormalizedRow,
   RawDatasetKey,
@@ -168,6 +170,12 @@ export const DATASET_DEFINITIONS: Record<DatasetKey, DatasetDefinition> = {
       { key: "product_date_created", label: "Created Timestamp", type: "datetime", defaultVisible: false },
       { key: "product_created_by", label: "Created By", type: "string", defaultVisible: false, filterable: true },
       { key: "product_last_modified_by", label: "Modified By", type: "string", defaultVisible: false, filterable: true },
+      { key: "product_item_type", label: "Product Type (JSON)", type: "badge", defaultVisible: false, filterable: true, groupable: true },
+      { key: "product_service_type", label: "Service Type (JSON)", type: "string", defaultVisible: false, filterable: true, groupable: true },
+      { key: "product_service_categories", label: "Service Categories (JSON)", type: "string", defaultVisible: false, filterable: true },
+      { key: "pos_ticket_print_size", label: "Ticket Print Size (JSON)", type: "string", defaultVisible: false, filterable: true, groupable: true },
+      { key: "pos_use_payment_gateway", label: "POS Payment Gateway (JSON)", type: "boolean", defaultVisible: false, filterable: true },
+      { key: "pos_happy_hour_count", label: "Happy Hour Rules (JSON)", type: "number", defaultVisible: false, aggregatable: true },
     ],
   },
 
@@ -345,6 +353,12 @@ export const DATASET_DEFINITIONS: Record<DatasetKey, DatasetDefinition> = {
       { key: "pos_point_type", label: "POS Outlet Type", type: "number", defaultVisible: false, filterable: true },
       { key: "pos_point_separate", label: "POS Outlet Separate", type: "boolean", defaultVisible: false, filterable: true },
       { key: "pos_point_json", label: "POS Outlet JSON", type: "string", defaultVisible: false },
+      { key: "product_item_type", label: "Product Type (JSON)", type: "badge", defaultVisible: false, filterable: true, groupable: true },
+      { key: "product_service_type", label: "Service Type (JSON)", type: "string", defaultVisible: false, filterable: true, groupable: true },
+      { key: "product_service_categories", label: "Service Categories (JSON)", type: "string", defaultVisible: false, filterable: true },
+      { key: "pos_ticket_print_size", label: "Ticket Print Size (JSON)", type: "string", defaultVisible: false, filterable: true, groupable: true },
+      { key: "pos_use_payment_gateway", label: "POS Payment Gateway (JSON)", type: "boolean", defaultVisible: false, filterable: true },
+      { key: "pos_happy_hour_count", label: "Happy Hour Rules (JSON)", type: "number", defaultVisible: false, aggregatable: true },
     ],
   },
 
@@ -475,6 +489,220 @@ function staffName(userStr: unknown): string {
   return atIdx > 0 ? s.slice(0, atIdx) : s;
 }
 
+function safeParseJsonObj(raw: unknown): Record<string, unknown> {
+  if (typeof raw !== "string" || !raw.trim().startsWith("{")) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function withExtraRawFields(
+  rawStripped: Record<string, unknown>,
+  normalized: NormalizedRow
+): NormalizedRow {
+  for (const [k, v] of Object.entries(rawStripped)) {
+    if (k in normalized) continue;
+    if (v === null || v === undefined) {
+      normalized[k] = null;
+    } else if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
+      normalized[k] = v;
+    } else {
+      normalized[k] = JSON.stringify(v);
+    }
+  }
+  return normalized;
+}
+
+export function inferFieldSourceGroup(dataset: DatasetKey, key: string): string {
+  if (key.startsWith("calc_")) return "Calculated";
+  if (dataset === "paymentsdb") return "Funds";
+  if (dataset === "reservationdetaileddb") return "Reservations";
+  if (dataset === "FullProductList") return "Products";
+  if (dataset === "chargesdb") return "Charges";
+  if (dataset === "shift_activations") return "Shifts";
+
+  // Combined datasets grouping by domain
+  if (
+    key.startsWith("shift") ||
+    key === "tx_count" ||
+    key === "net_cashflow" ||
+    key === "reservations_touched" ||
+    key === "startedat" ||
+    key === "started_day" ||
+    key === "active"
+  ) {
+    return "Shifts";
+  }
+  if (
+    key.startsWith("pay") ||
+    key.startsWith("creditcard") ||
+    key === "collect" ||
+    key === "deposit" ||
+    key === "withdraw" ||
+    key === "added" ||
+    key === "net_cash_flow" ||
+    key === "net_paid" ||
+    key === "total_collect" ||
+    key === "total_collected" ||
+    key === "total_deposit" ||
+    key === "total_deposits" ||
+    key === "total_withdraw" ||
+    key === "total_withdrawals" ||
+    key === "description"
+  ) {
+    return "Funds";
+  }
+  if (
+    key.startsWith("product") ||
+    key.startsWith("category") ||
+    key.startsWith("pos_") ||
+    key.startsWith("tax_") ||
+    key.startsWith("price_") ||
+    key === "percentage_tax_rate" ||
+    key === "account_code" ||
+    key === "custom_product" ||
+    key === "toppings"
+  ) {
+    return "Products";
+  }
+  if (
+    key.startsWith("charge") ||
+    key.startsWith("folio") ||
+    key.startsWith("reservationaddon") ||
+    key.startsWith("reservationdailyrate") ||
+    key === "qty" ||
+    key === "tax" ||
+    key === "whopays" ||
+    key === "room_charges" ||
+    key === "tax_charges" ||
+    key === "other_charges" ||
+    key === "total_charges"
+  ) {
+    return "Charges";
+  }
+  if (
+    key.startsWith("res_") ||
+    key.startsWith("room") ||
+    key === "reservation_id" ||
+    key === "guest_name" ||
+    key === "firstname" ||
+    key === "lastname" ||
+    key === "cindate" ||
+    key === "coutdate" ||
+    key === "nights" ||
+    key === "country" ||
+    key === "source" ||
+    key === "phone" ||
+    key === "email" ||
+    key === "gender" ||
+    key === "dateofbirth" ||
+    key === "nadult" ||
+    key === "nchild" ||
+    key === "total_guests" ||
+    key === "avg_rate" ||
+    key === "est_room_total" ||
+    key === "balance" ||
+    key === "state" ||
+    key === "party" ||
+    key === "party_id" ||
+    key === "usernote"
+  ) {
+    return "Reservations";
+  }
+  return "Core";
+}
+
+function humanizeKey(key: string): string {
+  return key
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function inferColumnTypeFromValues(values: unknown[]): ColumnType {
+  const nonEmpty = values.filter(
+    (v) => v !== null && v !== undefined && String(v).trim() !== ""
+  );
+  if (nonEmpty.length === 0) return "string";
+  if (nonEmpty.every((v) => typeof v === "boolean")) return "boolean";
+  if (nonEmpty.every((v) => typeof v === "number" && Number.isFinite(v))) return "number";
+  if (
+    nonEmpty.every(
+      (v) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v.trim())
+    )
+  ) {
+    return "date";
+  }
+  if (
+    nonEmpty.every(
+      (v) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(v.trim())
+    )
+  ) {
+    return "datetime";
+  }
+  return "string";
+}
+
+/**
+ * Merges static dataset schema with any extra keys discovered dynamically from live PMS rows
+ * and attaches sourceGroup labels so Admin can filter/pick every single variable cleanly.
+ */
+export function buildDynamicDatasetDefinition(
+  baseDef: DatasetDefinition,
+  liveRows: NormalizedRow[]
+): DatasetDefinition {
+  const knownKeys = new Set(baseDef.fields.map((f) => f.key));
+  const taggedFields: DatasetFieldDef[] = baseDef.fields.map((f) => ({
+    ...f,
+    sourceGroup: f.sourceGroup || inferFieldSourceGroup(baseDef.key, f.key),
+  }));
+  const dateFields = [...baseDef.dateFields];
+  const knownDateKeys = new Set(dateFields.map((d) => d.key));
+
+  if (liveRows.length > 0) {
+    const sample = liveRows.slice(0, 50);
+    const extraKeys = new Set<string>();
+    for (const row of sample) {
+      for (const k of Object.keys(row)) {
+        if (!knownKeys.has(k) && !k.startsWith("calc_")) {
+          extraKeys.add(k);
+        }
+      }
+    }
+    for (const key of Array.from(extraKeys).sort()) {
+      const vals = sample.map((r) => r[key]);
+      const inferredType = inferColumnTypeFromValues(vals);
+      const label = humanizeKey(key);
+      taggedFields.push({
+        key,
+        label,
+        type: inferredType,
+        sourceGroup: "Discovered",
+        defaultVisible: false,
+        filterable: true,
+        groupable: inferredType === "string" || inferredType === "date" || inferredType === "boolean",
+        aggregatable: inferredType === "number",
+      });
+      if (
+        (inferredType === "date" || inferredType === "datetime") &&
+        !knownDateKeys.has(key)
+      ) {
+        dateFields.push({ key, label });
+      }
+    }
+  }
+
+  return {
+    ...baseDef,
+    dateFields,
+    fields: taggedFields,
+  };
+}
+
 export function normalizeDatasetRows(
   dataset: DatasetKey,
   rawItems: Record<string, unknown>[]
@@ -489,7 +717,7 @@ export function normalizeDatasetRows(
         const withdraw = num(d.withdraw);
         const added = num(d.added);
         const dateStr = str(d.date);
-        return {
+        return withExtraRawFields(d, {
           id: num(d.id),
           date: dateStr,
           date_day: extractYmd(dateStr) ?? "",
@@ -509,11 +737,14 @@ export function normalizeDatasetRows(
           usercreated: str(d.usercreated),
           shift_id: num(d.shift_id),
           paytype_id: num(d.paytype_id),
-          creditcard_id: d.creditcard_id === null || d.creditcard_id === undefined ? null : num(d.creditcard_id),
+          creditcard_id:
+            d.creditcard_id === null || d.creditcard_id === undefined
+              ? null
+              : num(d.creditcard_id),
           reservation_id: num(d.reservation_id),
           party_id: num(d.party_id),
           folio_id: num(d.folio_id),
-        };
+        });
       }
 
       case "reservationdetaileddb": {
@@ -530,7 +761,7 @@ export function normalizeDatasetRows(
         const avgRate = Number(num(d.avg_rate).toFixed(2));
         const nadult = num(d.nadult);
         const nchild = num(d.nchild);
-        return {
+        return withExtraRawFields(d, {
           id: num(d.id),
           cindate,
           coutdate,
@@ -561,11 +792,16 @@ export function normalizeDatasetRows(
           created_day: extractYmd(str(d.datecreated)) ?? "",
           datecreated: str(d.datecreated),
           usernote: str(d.usernote),
-        };
+        });
       }
 
       case "FullProductList": {
-        return {
+        const prodJson = safeParseJsonObj(d.product_json);
+        const posJson = safeParseJsonObj(d.pos_point_json);
+        const happyHours = Array.isArray(posJson.happyHour)
+          ? posJson.happyHour.length
+          : 0;
+        return withExtraRawFields(d, {
           product_id: num(d.product_id),
           product_code: str(d.product_code),
           product_name: str(d.product_name),
@@ -602,12 +838,18 @@ export function normalizeDatasetRows(
           product_date_created: str(d.product_date_created),
           product_created_by: str(d.product_created_by),
           product_last_modified_by: str(d.product_last_modified_by),
-        };
+          product_item_type: str(prodJson.type),
+          product_service_type: str(prodJson.serviceType),
+          product_service_categories: str(prodJson.serviceCategories),
+          pos_ticket_print_size: str(posJson.ticketPrintSize),
+          pos_use_payment_gateway: Boolean(posJson.usePaymentGateway),
+          pos_happy_hour_count: happyHours,
+        });
       }
 
       case "chargesdb": {
         const chargedate = extractYmd(str(d.chargedate)) ?? str(d.chargedate);
-        return {
+        return withExtraRawFields(d, {
           id: num(d.id),
           chargedate,
           typeofcharge: str(d.typeofcharge) || "charge",
@@ -628,12 +870,12 @@ export function normalizeDatasetRows(
           party_id: num(d.party_id),
           created_day: extractYmd(str(d.datecreated)) ?? "",
           datecreated: str(d.datecreated),
-        };
+        });
       }
 
       case "shift_activations": {
         const startedat = str(d.startedat);
-        return {
+        return withExtraRawFields(d, {
           id: num(d.id),
           shiftname: str(d.shiftname) || "Shift",
           active: Boolean(d.active),
@@ -645,11 +887,11 @@ export function normalizeDatasetRows(
           lastmodifieduser: str(d.lastmodifieduser),
           dateCreated: str(d.dateCreated),
           created_day: extractYmd(str(d.dateCreated)) ?? "",
-        };
+        });
       }
 
       default:
-        return d as NormalizedRow;
+        return withExtraRawFields(d, {});
     }
   });
 }
@@ -679,6 +921,13 @@ export function buildCombinedLedgerRows(input: {
     if (name && !prodByName.has(name)) prodByName.set(name, p);
   }
 
+  const knownPayKeys = new Set(
+    DATASET_DEFINITIONS.paymentsdb.fields.map((f) => f.key)
+  );
+  const knownChargeKeys = new Set(
+    DATASET_DEFINITIONS.chargesdb.fields.map((f) => f.key)
+  );
+
   const combined: NormalizedRow[] = [];
 
   for (const p of input.payments) {
@@ -687,7 +936,7 @@ export function buildCombinedLedgerRows(input: {
     const res = resId > 0 ? resById.get(resId) : undefined;
     const shift = shiftId > 0 ? shiftById.get(shiftId) : undefined;
 
-    combined.push({
+    const row: NormalizedRow = {
       entry_uid: `PAY-${p.id}`,
       entry_type: "Payment",
       activity_date: String(p.date_day ?? ""),
@@ -789,7 +1038,19 @@ export function buildCombinedLedgerRows(input: {
       pos_point_type: 0,
       pos_point_separate: false,
       pos_point_json: "",
-    });
+      product_item_type: "",
+      product_service_type: "",
+      product_service_categories: "",
+      pos_ticket_print_size: "",
+      pos_use_payment_gateway: false,
+      pos_happy_hour_count: 0,
+    };
+    for (const [k, v] of Object.entries(p)) {
+      if (!knownPayKeys.has(k) && !(k in row)) {
+        row[k] = v;
+      }
+    }
+    combined.push(row);
   }
 
   for (const c of input.charges) {
@@ -798,7 +1059,7 @@ export function buildCombinedLedgerRows(input: {
     const productKey = String(c.product ?? "").trim().toLowerCase();
     const prod = productKey ? prodByName.get(productKey) : undefined;
 
-    combined.push({
+    const row: NormalizedRow = {
       entry_uid: `CHG-${c.id}`,
       entry_type: "Charge",
       activity_date: String(c.chargedate ?? ""),
@@ -899,7 +1160,19 @@ export function buildCombinedLedgerRows(input: {
       pos_point_type: prod ? Number(prod.pos_point_type ?? 0) : 0,
       pos_point_separate: prod ? Boolean(prod.pos_point_separate) : false,
       pos_point_json: String(prod?.pos_point_json || ""),
-    });
+      product_item_type: String(prod?.product_item_type || ""),
+      product_service_type: String(prod?.product_service_type || ""),
+      product_service_categories: String(prod?.product_service_categories || ""),
+      pos_ticket_print_size: String(prod?.pos_ticket_print_size || ""),
+      pos_use_payment_gateway: prod ? Boolean(prod.pos_use_payment_gateway) : false,
+      pos_happy_hour_count: prod ? Number(prod.pos_happy_hour_count ?? 0) : 0,
+    };
+    for (const [k, v] of Object.entries(c)) {
+      if (!knownChargeKeys.has(k) && !(k in row)) {
+        row[k] = v;
+      }
+    }
+    combined.push(row);
   }
 
   combined.sort((a, b) =>

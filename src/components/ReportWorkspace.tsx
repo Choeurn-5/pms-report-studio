@@ -34,7 +34,11 @@ import {
   mergeTemplates,
   saveBrowserTemplate,
 } from "@/lib/client-store";
-import { DATASET_DEFINITIONS, DATASET_LIST } from "@/lib/datasets";
+import {
+  buildDynamicDatasetDefinition,
+  DATASET_DEFINITIONS,
+  DATASET_LIST,
+} from "@/lib/datasets";
 import { resolveDatePreset } from "@/lib/dates";
 import {
   exportReportDelimited,
@@ -47,6 +51,7 @@ import { applyCalculatedFields, applyFilterRules } from "@/lib/formula";
 import type {
   AggregationType,
   CalculatedFieldDef,
+  ColumnType,
   DatasetKey,
   DatePreset,
   FilterRule,
@@ -136,10 +141,15 @@ export function ReportWorkspace({
   const [endDate, setEndDate] = useState<string>("");
   const [visibleColumns, setVisibleColumns] = useState<string[]>([]);
   const [columnAliases, setColumnAliases] = useState<Record<string, string>>({});
+  const [columnFormats, setColumnFormats] = useState<Record<string, ColumnType>>({});
+  const [quickFilterFields, setQuickFilterFields] = useState<string[] | undefined>(
+    undefined
+  );
   const [calculatedFields, setCalculatedFields] = useState<CalculatedFieldDef[]>([]);
   const [filters, setFilters] = useState<FilterRule[]>([]);
   const [filterLogic, setFilterLogic] = useState<"AND" | "OR">("AND");
   const [groupBy, setGroupBy] = useState<string | null>(null);
+  const [sortBy, setSortBy] = useState<{ field: string; desc: boolean } | null>(null);
   const [chart, setChart] = useState<ReportChartConfig>({
     type: "bar",
     xField: "paytype",
@@ -177,7 +187,43 @@ export function ReportWorkspace({
     [properties, selectedPropertyId]
   );
 
-  const datasetDef = DATASET_DEFINITIONS[dataset];
+  const datasetDef = useMemo(
+    () => buildDynamicDatasetDefinition(DATASET_DEFINITIONS[dataset], rawRows),
+    [dataset, rawRows]
+  );
+
+  const groupedAllFields = useMemo(() => {
+    const order = [
+      "Core",
+      "Funds",
+      "Reservations",
+      "Charges",
+      "Products",
+      "Shifts",
+      "Calculated",
+      "Discovered",
+    ];
+    const map = new Map<string, { key: string; label: string }[]>();
+    for (const f of datasetDef.fields) {
+      const grp = f.sourceGroup || "Core";
+      const list = map.get(grp) ?? [];
+      list.push({ key: f.key, label: columnAliases[f.key] || f.label });
+      map.set(grp, list);
+    }
+    for (const c of calculatedFields) {
+      const list = map.get("Calculated") ?? [];
+      list.push({ key: c.key, label: columnAliases[c.key] || c.label });
+      map.set("Calculated", list);
+    }
+    return Array.from(map.entries()).sort((a, b) => {
+      const ia = order.indexOf(a[0]);
+      const ib = order.indexOf(b[0]);
+      if (ia === -1 && ib === -1) return a[0].localeCompare(b[0]);
+      if (ia === -1) return 1;
+      if (ib === -1) return -1;
+      return ia - ib;
+    });
+  }, [datasetDef.fields, calculatedFields, columnAliases]);
 
   const applyTemplateToWorkspace = useCallback(
     (tpl: ReportTemplate, propTimezone?: string) => {
@@ -191,10 +237,13 @@ export function ReportWorkspace({
       setEndDate(resolved.endDate);
       setVisibleColumns(tpl.visibleColumns);
       setColumnAliases(tpl.columnAliases || {});
+      setColumnFormats(tpl.columnFormats || {});
+      setQuickFilterFields(tpl.quickFilterFields);
       setCalculatedFields(tpl.calculatedFields || []);
       setFilters(tpl.filters || []);
       setFilterLogic(tpl.filterLogic || "AND");
       setGroupBy(tpl.groupBy || null);
+      setSortBy(tpl.sortBy ?? null);
       setChart(tpl.chart);
       setKpis(tpl.kpis || []);
       setFacetValues({});
@@ -216,10 +265,13 @@ export function ReportWorkspace({
     setEndDate(resolved.endDate);
     setVisibleColumns(def.fields.filter((f) => f.defaultVisible).map((f) => f.key));
     setColumnAliases({});
+    setColumnFormats({});
+    setQuickFilterFields(undefined);
     setCalculatedFields([]);
     setFilters([]);
     setFilterLogic("AND");
     setGroupBy(null);
+    setSortBy(null);
     setChart({
       type: "bar",
       xField: def.fields.find((f) => f.groupable)?.key || def.fields[0].key,
@@ -388,7 +440,7 @@ export function ReportWorkspace({
   );
 
   const facetOptions = useMemo(() => {
-    const keys = FACET_FIELDS[dataset] || [];
+    const keys = quickFilterFields ?? FACET_FIELDS[dataset] ?? [];
     const out: { key: string; label: string; values: { value: string; count: number }[] }[] =
       [];
     for (const key of keys) {
@@ -402,16 +454,17 @@ export function ReportWorkspace({
         const label =
           columnAliases[key] ||
           datasetDef.fields.find((f) => f.key === key)?.label ||
+          calculatedFields.find((c) => c.key === key)?.label ||
           key;
         const values = Array.from(counts.entries())
           .map(([value, count]) => ({ value, count }))
           .sort((a, b) => b.count - a.count)
-          .slice(0, 30);
+          .slice(0, 40);
         out.push({ key, label, values });
       }
     }
     return out;
-  }, [rowsWithCalc, dataset, columnAliases, datasetDef.fields]);
+  }, [rowsWithCalc, dataset, quickFilterFields, columnAliases, datasetDef.fields, calculatedFields]);
 
   const filteredRows = useMemo(() => {
     let current = applyFilterRules(rowsWithCalc, filters, filterLogic);
@@ -439,24 +492,33 @@ export function ReportWorkspace({
     return visibleColumns.map((key) => {
       const base = datasetDef.fields.find((f) => f.key === key);
       const calc = calculatedFields.find((c) => c.key === key);
+      const customFmt = columnFormats[key];
+      const effType = customFmt || base?.type || calc?.type || "string";
+      const aggregatable = customFmt
+        ? customFmt === "currency" || customFmt === "number"
+        : (base?.aggregatable ?? Boolean(calc));
       return {
         key,
         label: columnAliases[key] || base?.label || calc?.label || key,
-        type: base?.type || calc?.type || "string",
-        aggregatable: base?.aggregatable ?? Boolean(calc),
+        type: effType,
+        aggregatable,
       };
     });
-  }, [visibleColumns, datasetDef.fields, calculatedFields, columnAliases]);
+  }, [visibleColumns, datasetDef.fields, calculatedFields, columnAliases, columnFormats]);
 
   const totalsRow = useMemo(() => {
     const sums: Record<string, number> = {};
     for (const col of activeColumns) {
+      const isIdLike =
+        col.key === "id" ||
+        col.key.endsWith("_id") ||
+        col.key === "state" ||
+        col.key === "res_state" ||
+        col.key === "pos_point_type" ||
+        col.key === "category_display_order";
       if (
         (col.type === "currency" || col.type === "number" || col.aggregatable) &&
-        col.key !== "id" &&
-        col.key !== "product_id" &&
-        col.key !== "reservation_id" &&
-        col.key !== "shift_id"
+        (!isIdLike || col.type === "currency")
       ) {
         const total = filteredRows.reduce((acc, r) => {
           const n = Number(r[col.key]);
@@ -532,11 +594,13 @@ export function ReportWorkspace({
       defaultDatePreset: datePreset,
       visibleColumns,
       columnAliases,
+      columnFormats,
+      quickFilterFields,
       calculatedFields,
       filters,
       filterLogic,
       groupBy,
-      sortBy: existing?.sortBy ?? null,
+      sortBy,
       chart,
       kpis,
     };
@@ -588,11 +652,13 @@ export function ReportWorkspace({
         defaultDatePreset: datePreset,
         visibleColumns,
         columnAliases,
+        columnFormats,
+        quickFilterFields,
         calculatedFields,
         filters,
         filterLogic,
         groupBy,
-        sortBy: null,
+        sortBy,
         chart,
         kpis,
         createdAt: "",
@@ -608,10 +674,13 @@ export function ReportWorkspace({
     datePreset,
     visibleColumns,
     columnAliases,
+    columnFormats,
+    quickFilterFields,
     calculatedFields,
     filters,
     filterLogic,
     groupBy,
+    sortBy,
     chart,
     kpis,
   ]);
@@ -637,10 +706,13 @@ export function ReportWorkspace({
         defaultDatePreset: datePreset,
         visibleColumns,
         columnAliases,
+        columnFormats,
+        quickFilterFields,
         calculatedFields,
         filters,
         filterLogic,
         groupBy,
+        sortBy,
         chart,
         kpis,
       };
@@ -742,10 +814,10 @@ export function ReportWorkspace({
                     <button
                       type="button"
                       onClick={() => setCustomizeOpen(true)}
-                      className="h-9 px-3.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                      className="customize-cta-btn h-9 px-4 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                     >
-                      <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--accent)]" />
-                      Customize
+                      <SlidersHorizontal className="h-3.5 w-3.5 text-white" />
+                      <span>Customize</span>
                     </button>
 
                     <button
@@ -923,13 +995,15 @@ export function ReportWorkspace({
                     className="h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium"
                   >
                     <option value="">Flat Rows (No Grouping)</option>
-                    {datasetDef.fields
-                      .filter((f) => f.groupable)
-                      .map((f) => (
-                        <option key={f.key} value={f.key}>
-                          Group by: {columnAliases[f.key] || f.label}
-                        </option>
-                      ))}
+                    {groupedAllFields.map(([grp, items]) => (
+                      <optgroup key={grp} label={grp}>
+                        {items.map((f) => (
+                          <option key={f.key} value={f.key}>
+                            Group by: {f.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))}
                   </select>
                 </div>
               )}
@@ -1072,11 +1146,13 @@ export function ReportWorkspace({
                   xLabel={
                     columnAliases[chart.xField] ||
                     datasetDef.fields.find((f) => f.key === chart.xField)?.label ||
+                    calculatedFields.find((c) => c.key === chart.xField)?.label ||
                     chart.xField
                   }
                   yLabel={
                     columnAliases[chart.yField] ||
                     datasetDef.fields.find((f) => f.key === chart.yField)?.label ||
+                    calculatedFields.find((c) => c.key === chart.yField)?.label ||
                     chart.yField
                   }
                   currency={selectedProperty?.currency || "USD"}
@@ -1093,12 +1169,14 @@ export function ReportWorkspace({
             </div>
           ) : (
             <ReportTable
+              key={`${dataset}-${selectedTemplateId}-${sortBy?.field ?? "none"}-${sortBy?.desc ? "d" : "a"}`}
               caption={`${reportName} — ${selectedProperty?.name || ""}`}
               rows={filteredRows}
               columns={activeColumns}
               currency={selectedProperty?.currency || "USD"}
               groupBy={groupBy}
               totalsRow={totalsRow}
+              initialSort={sortBy}
             />
           )}
         </div>
@@ -1111,19 +1189,31 @@ export function ReportWorkspace({
         datasetDef={datasetDef}
         visibleColumns={visibleColumns}
         columnAliases={columnAliases}
+        columnFormats={columnFormats}
+        quickFilterFields={quickFilterFields ?? FACET_FIELDS[dataset] ?? []}
+        defaultQuickFilters={FACET_FIELDS[dataset] ?? []}
         calculatedFields={calculatedFields}
         filters={filters}
         filterLogic={filterLogic}
+        groupBy={groupBy}
+        sortBy={sortBy}
         chart={chart}
         kpis={kpis}
+        sampleRows={rawRows}
+        currency={selectedProperty?.currency || "USD"}
         onApply={(next) => {
           setVisibleColumns(next.visibleColumns);
           setColumnAliases(next.columnAliases);
+          setColumnFormats(next.columnFormats);
+          setQuickFilterFields(next.quickFilterFields);
           setCalculatedFields(next.calculatedFields);
           setFilters(next.filters);
           setFilterLogic(next.filterLogic);
+          setGroupBy(next.groupBy);
+          setSortBy(next.sortBy);
           setChart(next.chart);
           setKpis(next.kpis);
+          setFacetValues({});
         }}
       />
 

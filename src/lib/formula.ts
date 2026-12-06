@@ -62,15 +62,25 @@ function tokenize(expr: string): Token[] {
   return tokens;
 }
 
-export function validateFormulaExpression(expression: string): string | null {
+export function evaluateFormulaPreview(
+  expression: string,
+  row: NormalizedRow | undefined
+): { value: number | null; error: string | null } {
   try {
     const tokens = tokenize(expression);
-    if (tokens.length === 0) return "Expression cannot be empty";
-    evaluateTokens(tokens, {});
-    return null;
+    if (tokens.length === 0) return { value: null, error: "Expression cannot be empty" };
+    const value = evaluateTokens(tokens, row ?? {});
+    return { value, error: null };
   } catch (err) {
-    return err instanceof Error ? err.message : "Invalid expression";
+    return {
+      value: null,
+      error: err instanceof Error ? err.message : "Invalid expression",
+    };
   }
+}
+
+export function validateFormulaExpression(expression: string): string | null {
+  return evaluateFormulaPreview(expression, {}).error;
 }
 
 function toNumeric(val: unknown): number {
@@ -206,6 +216,10 @@ export function matchesFilterRule(row: NormalizedRow, rule: FilterRule): boolean
       return strVal.toLowerCase().includes(needle.toLowerCase());
     case "not_contains":
       return !strVal.toLowerCase().includes(needle.toLowerCase());
+    case "starts_with":
+      return strVal.toLowerCase().startsWith(needle.toLowerCase());
+    case "ends_with":
+      return strVal.toLowerCase().endsWith(needle.toLowerCase());
     case "equals":
       return strVal.toLowerCase() === needle.toLowerCase();
     case "not_equals":

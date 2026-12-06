@@ -25,6 +25,7 @@ export interface DatasetFieldDef {
   key: string;
   label: string;
   type: ColumnType;
+  sourceGroup?: string;
   defaultVisible?: boolean;
   filterable?: boolean;
   groupable?: boolean;
@@ -91,6 +92,8 @@ export interface CalculatedFieldDef {
 export type FilterOperator =
   | "contains"
   | "not_contains"
+  | "starts_with"
+  | "ends_with"
   | "equals"
   | "not_equals"
   | "gt"
@@ -150,6 +153,8 @@ export interface ReportTemplate {
   defaultDatePreset: DatePreset;
   visibleColumns: string[];
   columnAliases: Record<string, string>;
+  columnFormats?: Record<string, ColumnType>;
+  quickFilterFields?: string[];
   calculatedFields: CalculatedFieldDef[];
   filters: FilterRule[];
   filterLogic: "AND" | "OR";

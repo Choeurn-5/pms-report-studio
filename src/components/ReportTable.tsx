@@ -76,9 +76,19 @@ export function ReportTable({
   const groupedSummary = useMemo(() => {
     if (!groupBy) return null;
     const map = new Map<string, { rows: NormalizedRow[]; sums: Record<string, number> }>();
-    const numericCols = columns.filter(
-      (c) => c.type === "currency" || c.type === "number" || c.aggregatable
-    );
+    const numericCols = columns.filter((c) => {
+      const isIdLike =
+        c.key === "id" ||
+        c.key.endsWith("_id") ||
+        c.key === "state" ||
+        c.key === "res_state" ||
+        c.key === "pos_point_type" ||
+        c.key === "category_display_order";
+      return (
+        (c.type === "currency" || c.type === "number" || c.aggregatable) &&
+        (!isIdLike || c.type === "currency")
+      );
+    });
 
     for (const row of rows) {
       const raw = row[groupBy];
@@ -160,11 +170,18 @@ export function ReportTable({
         }
         const formatted = formatValue(val, col.type, currency);
         const isNum = col.type === "currency" || col.type === "number";
+        const isLongText =
+          col.key === "description" ||
+          col.key === "usernote" ||
+          col.key === "toppings" ||
+          col.key === "product_service_categories" ||
+          col.key.endsWith("_json") ||
+          formatted.length > 60;
         return (
           <span
             className={`${
               isNum ? "font-mono tabular-nums block text-right" : ""
-            } ${col.key === "description" || col.key === "usernote" ? "max-w-[280px] truncate block" : "whitespace-nowrap"}`}
+            } ${isLongText ? "max-w-[280px] truncate block" : "whitespace-nowrap"}`}
             title={formatted}
           >
             {formatted}

@@ -58,6 +58,10 @@ export async function POST(req: NextRequest) {
         ? body.visibleColumns
         : def.fields.filter((f) => f.defaultVisible).map((f) => f.key),
     columnAliases: body.columnAliases || {},
+    columnFormats: body.columnFormats || {},
+    quickFilterFields: Array.isArray(body.quickFilterFields)
+      ? body.quickFilterFields
+      : undefined,
     calculatedFields: Array.isArray(body.calculatedFields) ? body.calculatedFields : [],
     filters: Array.isArray(body.filters) ? body.filters : [],
     filterLogic: body.filterLogic === "OR" ? "OR" : "AND",
