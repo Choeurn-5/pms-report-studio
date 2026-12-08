@@ -89,9 +89,10 @@ export function ThemeToggle() {
             key={opt.id}
             type="button"
             title={opt.title}
+            aria-label={opt.title}
             aria-pressed={active}
             onClick={() => applyScheme(opt.id)}
-            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+            className={`inline-flex items-center justify-center gap-1.5 rounded-md px-2 sm:px-2.5 py-1.5 sm:py-1 text-xs font-medium transition-colors cursor-pointer ${
               active
                 ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs border border-[var(--border-subtle)]"
                 : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"

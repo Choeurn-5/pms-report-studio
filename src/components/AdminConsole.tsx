@@ -476,7 +476,7 @@ export function AdminConsole() {
       {toast && (
         <div
           role="status"
-          className="fixed bottom-5 right-5 z-50 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] px-4 py-2.5 text-xs font-medium shadow-lg"
+          className="fixed bottom-20 md:bottom-5 left-3 right-3 md:left-auto md:right-5 z-50 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] px-4 py-2.5 text-xs font-medium text-center md:text-left shadow-lg"
         >
           {toast}
         </div>
@@ -562,23 +562,36 @@ export function AdminConsole() {
         )}
 
         {/* Navigation Tabs */}
-        <div className="flex items-center gap-1 border-b border-[var(--border-subtle)]">
+        <div className="grid grid-cols-3 sm:flex sm:items-center gap-1 border-b border-[var(--border-subtle)]">
           {[
-            { id: "properties", label: `Properties (${properties.length})` },
-            { id: "templates", label: `Report Templates (${templates.length})` },
-            { id: "deployment", label: "Vercel & Storage" },
+            {
+              id: "properties",
+              shortLabel: `Hotels (${properties.length})`,
+              label: `Properties (${properties.length})`,
+            },
+            {
+              id: "templates",
+              shortLabel: `Reports (${templates.length})`,
+              label: `Report Templates (${templates.length})`,
+            },
+            {
+              id: "deployment",
+              shortLabel: "Storage",
+              label: "Vercel & Storage",
+            },
           ].map((t) => (
             <button
               key={t.id}
               type="button"
               onClick={() => setTab(t.id as typeof tab)}
-              className={`px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
+              className={`px-2 sm:px-4 py-2.5 text-xs font-semibold border-b-2 text-center whitespace-nowrap transition-colors cursor-pointer ${
                 tab === t.id
                   ? "border-[var(--accent)] text-[var(--accent)]"
                   : "border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               }`}
             >
-              {t.label}
+              <span className="sm:hidden">{t.shortLabel}</span>
+              <span className="hidden sm:inline">{t.label}</span>
             </button>
           ))}
         </div>
@@ -589,7 +602,7 @@ export function AdminConsole() {
           </div>
         ) : tab === "properties" ? (
           <div className="space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <p className="text-xs text-[var(--text-secondary)]">
                 Each property connects securely via server-side Basic Auth using its
                 InnGenius <code>pid</code>. Passwords are encrypted and never sent back to
@@ -598,7 +611,7 @@ export function AdminConsole() {
               <button
                 type="button"
                 onClick={openAddProperty}
-                className="h-9 px-3.5 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                className="w-full sm:w-auto justify-center h-10 sm:h-9 px-3.5 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
               >
                 <Plus className="h-3.5 w-3.5" /> Add Property
               </button>
@@ -732,14 +745,14 @@ export function AdminConsole() {
           </div>
         ) : tab === "templates" ? (
           <div className="space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <p className="text-xs text-[var(--text-secondary)]">
                 Create or customize reports in the Report Studio, then control which
                 templates appear in the Client Portal.
               </p>
               <Link
                 href="/"
-                className="h-9 px-3.5 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold inline-flex items-center gap-1.5"
+                className="w-full sm:w-auto justify-center h-10 sm:h-9 px-3.5 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
               >
                 <Plus className="h-3.5 w-3.5" /> New in Studio
               </Link>
@@ -769,7 +782,7 @@ export function AdminConsole() {
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)] text-xs">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => toggleTemplateVisibility(tpl)}
@@ -828,13 +841,13 @@ export function AdminConsole() {
                 <h2 className="text-sm font-semibold">Storage & Vercel Persistence</h2>
               </div>
               <div className="text-xs space-y-2 text-[var(--text-secondary)]">
-                <div className="flex items-center justify-between rounded-lg bg-[var(--bg-elevated)] px-3 py-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[var(--bg-elevated)] px-3 py-2">
                   <span>Active Storage Mode</span>
                   <strong className="font-mono text-[var(--text-primary)]">
                     {health?.mode ?? "unknown"}
                   </strong>
                 </div>
-                <div className="flex items-center justify-between rounded-lg bg-[var(--bg-elevated)] px-3 py-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[var(--bg-elevated)] px-3 py-2">
                   <span>Cloud / Disk Persistence</span>
                   <strong
                     className={
@@ -850,7 +863,7 @@ export function AdminConsole() {
                         : "Stateless Browser Fallback"}
                   </strong>
                 </div>
-                <div className="flex items-center justify-between rounded-lg bg-[var(--bg-elevated)] px-3 py-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[var(--bg-elevated)] px-3 py-2">
                   <span>Properties Seeded via Env</span>
                   <strong>{health?.envSeededCount ?? 0}</strong>
                 </div>
@@ -924,10 +937,10 @@ export function AdminConsole() {
           e.preventDefault();
           setModalOpen(false);
         }}
-        className="m-auto w-[min(94vw,620px)] max-h-[90vh] rounded-2xl p-0 shadow-2xl overflow-hidden open:flex open:flex-col"
+        className="m-0 w-[100dvw] h-[100dvh] max-w-none max-h-[100dvh] rounded-none sm:m-auto sm:w-[min(94dvw,620px)] sm:h-auto sm:max-h-[90dvh] sm:rounded-2xl p-0 shadow-2xl overflow-hidden open:flex open:flex-col"
       >
-        <form onSubmit={handleSaveProperty} className="flex flex-col max-h-[90vh]">
-          <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--border-subtle)]">
+        <form onSubmit={handleSaveProperty} className="flex flex-col h-full sm:max-h-[90dvh]">
+          <div className="flex items-center justify-between px-4 sm:px-5 pt-[max(0.875rem,env(safe-area-inset-top))] pb-3 sm:py-4 border-b border-[var(--border-subtle)] shrink-0">
             <h1 id="prop-dialog-title" className="text-base font-semibold">
               {draft.id ? "Edit InnGenius Property" : "Connect InnGenius Property"}
             </h1>
@@ -935,13 +948,13 @@ export function AdminConsole() {
               type="button"
               aria-label="Close"
               onClick={() => setModalOpen(false)}
-              className="h-8 w-8 rounded-lg inline-flex items-center justify-center hover:bg-[var(--bg-elevated)] cursor-pointer"
+              className="h-9 w-9 sm:h-8 sm:w-8 rounded-lg inline-flex items-center justify-center hover:bg-[var(--bg-elevated)] cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-5 space-y-3.5 text-xs">
+          <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3.5 text-xs">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <label className="sm:col-span-2 space-y-1">
                 <span className="font-medium text-[var(--text-secondary)]">
@@ -1128,12 +1141,12 @@ export function AdminConsole() {
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 px-4 sm:px-5 pt-3 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:py-3.5 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0">
             <button
               type="button"
               disabled={testingProp}
               onClick={handleTestModalConnection}
-              className="h-9 px-3.5 rounded-lg border border-[var(--border-strong)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              className="w-full sm:w-auto justify-center h-10 sm:h-9 px-3.5 rounded-lg border border-[var(--border-strong)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
               {testingProp ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1143,18 +1156,18 @@ export function AdminConsole() {
               Test Live Connection
             </button>
 
-            <div className="flex gap-2">
+            <div className="flex gap-2 w-full sm:w-auto">
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
-                className="h-9 px-4 rounded-lg border border-[var(--border-strong)] text-xs font-medium cursor-pointer"
+                className="flex-1 sm:flex-none h-10 sm:h-9 px-4 rounded-lg border border-[var(--border-strong)] text-xs font-medium cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={savingProp}
-                className="h-9 px-4 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold cursor-pointer disabled:opacity-50"
+                className="flex-1 sm:flex-none h-10 sm:h-9 px-4 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold cursor-pointer disabled:opacity-50"
               >
                 {savingProp ? "Saving..." : "Save Property"}
               </button>

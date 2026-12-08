@@ -6,9 +6,9 @@ import { BarChart3, Building2, FileSpreadsheet, ShieldCheck } from "lucide-react
 import { ThemeToggle } from "@/components/ThemeToggle";
 
 const NAV_ITEMS = [
-  { href: "/", label: "Report Studio", icon: BarChart3 },
-  { href: "/portal", label: "Client Portal", icon: FileSpreadsheet },
-  { href: "/admin", label: "Admin Panel", icon: ShieldCheck },
+  { href: "/", label: "Report Studio", shortLabel: "Studio", icon: BarChart3 },
+  { href: "/portal", label: "Client Portal", shortLabel: "Portal", icon: FileSpreadsheet },
+  { href: "/admin", label: "Admin Panel", shortLabel: "Admin", icon: ShieldCheck },
 ];
 
 export function AppShell({
@@ -21,11 +21,11 @@ export function AppShell({
   const pathname = usePathname();
 
   return (
-    <div className="min-h-screen flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-      <header className="no-print sticky top-0 z-30 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-sm">
-        <div className="mx-auto max-w-[1600px] px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-5 min-w-0">
-            <Link href="/" className="flex items-center gap-2.5 shrink-0">
+    <div className="min-h-dvh flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+      <header className="no-print sticky top-0 z-30 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] pt-[env(safe-area-inset-top)]">
+        <div className="mx-auto max-w-[1600px] px-3 sm:px-6 min-h-14 py-1.5 flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-4 lg:gap-5 min-w-0">
+            <Link href="/" className="flex items-center gap-2 shrink-0">
               <div className="h-8 w-8 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] flex items-center justify-center shadow-xs">
                 <Building2 className="h-4 w-4" aria-hidden="true" />
               </div>
@@ -33,13 +33,17 @@ export function AppShell({
                 <span className="font-semibold text-sm tracking-tight block">
                   Report Studio
                 </span>
-                <span className="text-[11px] text-[var(--text-muted)] block">
+                <span className="text-[11px] text-[var(--text-muted)] hidden sm:block">
                   InnGenius PMS Analytics
                 </span>
               </div>
             </Link>
 
-            <nav aria-label="Primary navigation" className="flex items-center gap-1">
+            {/* Single semantic nav: bottom thumb bar on phones (< md), inline bar on desktop (md+) */}
+            <nav
+              aria-label="Primary navigation"
+              className="fixed bottom-0 inset-x-0 z-40 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-md px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] grid grid-cols-3 gap-1 shadow-[0_-4px_16px_rgba(15,23,42,0.06)] md:static md:inset-auto md:z-auto md:border-0 md:bg-transparent md:backdrop-blur-none md:shadow-none md:p-0 md:flex md:items-center md:gap-1"
+            >
               {NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
                 const active =
@@ -51,13 +55,20 @@ export function AppShell({
                     key={item.href}
                     href={item.href}
                     aria-current={active ? "page" : undefined}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs sm:text-sm font-medium transition-colors ${
+                    className={`relative flex flex-col md:flex-row items-center justify-center gap-0.5 md:gap-1.5 rounded-lg px-2 py-1.5 md:px-3 md:py-1.5 min-h-[44px] md:min-h-0 text-[11px] md:text-sm font-medium transition-colors ${
                       active
-                        ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                        ? "bg-[var(--accent-soft)] text-[var(--accent)] font-semibold"
                         : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]"
                     }`}
                   >
+                    {active && (
+                      <span
+                        aria-hidden="true"
+                        className="md:hidden absolute top-0 left-1/2 -translate-x-1/2 h-0.5 w-8 rounded-full bg-[var(--accent)]"
+                      />
+                    )}
                     <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span className="md:hidden leading-tight">{item.shortLabel}</span>
                     <span className="hidden md:inline">{item.label}</span>
                   </Link>
                 );
@@ -65,14 +76,21 @@ export function AppShell({
             </nav>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
-            {rightSlot}
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            {rightSlot && <div className="hidden md:flex items-center">{rightSlot}</div>}
             <ThemeToggle />
           </div>
         </div>
+
+        {/* Dedicated full-width property switcher strip on mobile phones (< md) */}
+        {rightSlot && (
+          <div className="md:hidden border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)]/75 px-3 py-1.5">
+            {rightSlot}
+          </div>
+        )}
       </header>
 
-      <main className="flex-1 mx-auto w-full max-w-[1600px] px-4 sm:px-6 py-5">
+      <main className="flex-1 mx-auto w-full max-w-[1600px] px-3 sm:px-6 py-3.5 sm:py-5 pb-24 md:pb-6">
         {children}
       </main>
     </div>

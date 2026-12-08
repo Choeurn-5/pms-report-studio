@@ -84,10 +84,10 @@ export function SaveTemplateDialog({
         e.preventDefault();
         onClose();
       }}
-      className="m-auto w-[min(92vw,520px)] rounded-2xl p-0 shadow-2xl overflow-hidden"
+      className="m-auto w-[min(95dvw,520px)] max-h-[92dvh] rounded-2xl p-0 shadow-2xl overflow-hidden open:flex open:flex-col"
     >
-      <form onSubmit={handleSubmit} className="flex flex-col">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--border-subtle)]">
+      <form onSubmit={handleSubmit} className="flex flex-col max-h-[92dvh]">
+        <div className="flex items-center justify-between px-4 sm:px-5 py-3.5 sm:py-4 border-b border-[var(--border-subtle)] shrink-0">
           <h1 id="save-tpl-title" className="text-base font-semibold">
             Save Custom Report Template
           </h1>
@@ -101,7 +101,7 @@ export function SaveTemplateDialog({
           </button>
         </div>
 
-        <div className="p-5 space-y-4 text-xs">
+        <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 text-xs">
           {isExisting && (
             <div className="flex gap-2">
               <button
@@ -216,18 +216,18 @@ export function SaveTemplateDialog({
           {err && <p className="text-[var(--danger)]">{err}</p>}
         </div>
 
-        <div className="flex justify-end gap-2 px-5 py-3.5 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+        <div className="flex justify-end gap-2 px-4 sm:px-5 pt-3 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:py-3.5 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0">
           <button
             type="button"
             onClick={onClose}
-            className="h-9 px-4 rounded-lg border border-[var(--border-strong)] text-xs font-medium cursor-pointer"
+            className="flex-1 sm:flex-none h-10 sm:h-9 px-4 rounded-lg border border-[var(--border-strong)] text-xs font-medium cursor-pointer"
           >
             Cancel
           </button>
           <button
             type="submit"
             disabled={saving}
-            className="h-9 px-4 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold cursor-pointer disabled:opacity-50"
+            className="flex-1 sm:flex-none h-10 sm:h-9 px-4 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold cursor-pointer disabled:opacity-50"
           >
             {saving ? "Saving..." : mode === "update" ? "Update Report" : "Save Report"}
           </button>

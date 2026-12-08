@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 
@@ -16,6 +16,12 @@ export const metadata: Metadata = {
   title: "Report Studio — Multi-Property PMS Analytics",
   description:
     "Customizable hospitality report builder, multi-property admin console, and client export portal for InnGenius PMS.",
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
 };
 
 const COLOR_SCHEME_INIT_SCRIPT = `(function(){try{var m=document.querySelector('meta[name="color-scheme"]');var s=localStorage.getItem("color-scheme");if(!m)return;if(s==="system"){m.content="light dark";}else if(s==="dark"){m.content="dark";}else{m.content="light";}}catch(e){}})();`;

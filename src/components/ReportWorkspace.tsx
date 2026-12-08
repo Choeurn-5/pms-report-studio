@@ -9,6 +9,7 @@ import {
   Download,
   FileSpreadsheet,
   FileText,
+  Filter,
   Layers,
   Loader2,
   Printer,
@@ -18,6 +19,7 @@ import {
   Share2,
   SlidersHorizontal,
   Sparkles,
+  X,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { CustomizeModal } from "@/components/CustomizeModal";
@@ -180,6 +182,7 @@ export function ReportWorkspace({
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [saveOpen, setSaveOpen] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const selectedProperty = useMemo(
@@ -385,6 +388,16 @@ export function ReportWorkspace({
     initialEncodedReport,
     applyTemplateToWorkspace,
   ]);
+
+  // Close export menu on Escape key
+  useEffect(() => {
+    if (!exportMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setExportMenuOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [exportMenuOpen]);
 
   // Fetch live PMS data whenever property, dataset, date range, or maxPages changes
   const runQuery = useCallback(async () => {
@@ -730,9 +743,14 @@ export function ReportWorkspace({
     );
   }, [templates, selectedProperty]);
 
+  const activeFacetEntries = useMemo(
+    () => Object.entries(facetValues).filter(([, val]) => Boolean(val)),
+    [facetValues]
+  );
+
   const propertySelectorSlot =
     properties.length > 0 ? (
-      <div className="flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 h-8">
+      <div className="flex items-center gap-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] md:bg-[var(--bg-elevated)] px-2.5 h-9 md:h-8 w-full md:w-auto">
         <span
           aria-hidden="true"
           className="h-2 w-2 rounded-full shrink-0"
@@ -742,7 +760,7 @@ export function ReportWorkspace({
           aria-label="Active property"
           value={selectedProperty?.id || ""}
           onChange={(e) => setSelectedPropertyId(e.target.value)}
-          className="bg-transparent text-xs font-medium text-[var(--text-primary)] focus:outline-none max-w-[170px] truncate"
+          className="bg-transparent text-xs font-medium text-[var(--text-primary)] focus:outline-none flex-1 md:flex-none md:max-w-[190px] min-w-0 truncate"
         >
           {properties.map((p) => (
             <option key={p.id} value={p.id}>
@@ -758,7 +776,7 @@ export function ReportWorkspace({
       {toast && (
         <div
           role="status"
-          className="no-print fixed bottom-5 right-5 z-50 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] px-4 py-2.5 text-xs font-medium shadow-lg"
+          className="no-print fixed bottom-20 md:bottom-5 left-3 right-3 md:left-auto md:right-5 z-50 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] px-4 py-2.5 text-xs font-medium text-center md:text-left shadow-lg"
         >
           {toast}
         </div>
@@ -782,12 +800,12 @@ export function ReportWorkspace({
           </Link>
         </div>
       ) : (
-        <div className="space-y-4">
+        <div className="space-y-3.5 sm:space-y-4">
           {/* Top Header & Report Selector */}
-          <div className="no-print rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-3.5">
-            <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="no-print rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 sm:p-4 space-y-3 sm:space-y-3.5">
+            <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3">
               <div className="space-y-1 min-w-0">
-                <div className="flex items-center gap-2 flex-wrap">
+                <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
                   <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] px-2.5 py-0.5 text-[11px] font-semibold">
                     {mode === "portal" ? "Client Download Portal" : "Report Studio"}
                   </span>
@@ -798,155 +816,197 @@ export function ReportWorkspace({
                     <span className="text-[11px] text-[var(--text-muted)]">
                       · {filteredRows.length.toLocaleString()} rows
                       {fetchMeta.truncated
-                        ? ` (sampled ${fetchMeta.pagesFetched} pages — increase depth if needed)`
+                        ? ` (sampled ${fetchMeta.pagesFetched} pages)`
                         : ` (${fetchMeta.pagesFetched} page${fetchMeta.pagesFetched === 1 ? "" : "s"})`}
                     </span>
                   )}
                 </div>
-                <h1 className="text-lg sm:text-xl font-semibold tracking-tight truncate">
+                <h1 className="text-base sm:text-xl font-semibold tracking-tight leading-snug">
                   {reportName}
                 </h1>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full lg:w-auto">
                 {mode === "studio" && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => setCustomizeOpen(true)}
-                      className="customize-cta-btn h-9 px-4 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <SlidersHorizontal className="h-3.5 w-3.5 text-white" />
-                      <span>Customize</span>
-                    </button>
+                  <button
+                    type="button"
+                    onClick={() => setCustomizeOpen(true)}
+                    className="customize-cta-btn sm:order-1 justify-center h-10 sm:h-9 px-3.5 sm:px-4 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5 text-white shrink-0" />
+                    <span>Customize</span>
+                  </button>
+                )}
 
+                {/* Multi-format Export Dropdown / Mobile Action Sheet */}
+                <div
+                  className={`relative sm:order-5 ${
+                    mode === "portal" ? "col-span-1" : ""
+                  }`}
+                >
+                  <button
+                    type="button"
+                    aria-expanded={exportMenuOpen}
+                    onClick={() => setExportMenuOpen((v) => !v)}
+                    className="w-full sm:w-auto justify-center h-10 sm:h-9 px-3.5 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 hover:opacity-90 cursor-pointer"
+                  >
+                    <Download className="h-3.5 w-3.5 shrink-0" />
+                    <span>Export</span>
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                  </button>
+
+                  {exportMenuOpen && (
+                    <>
+                      <div
+                        aria-hidden="true"
+                        onClick={() => setExportMenuOpen(false)}
+                        className="fixed inset-0 z-40 bg-slate-950/35 sm:bg-transparent"
+                      />
+                      <div
+                        role="menu"
+                        className="fixed inset-x-3 bottom-[max(4.75rem,calc(env(safe-area-inset-bottom)+4.25rem))] sm:absolute sm:inset-auto sm:right-0 sm:mt-1.5 sm:w-56 rounded-2xl sm:rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-2xl sm:shadow-xl p-2 sm:p-1.5 z-50 space-y-0.5 text-xs"
+                      >
+                        <div className="flex sm:hidden items-center justify-between px-2 py-1.5 mb-1 border-b border-[var(--border-subtle)]">
+                          <span className="font-semibold text-xs text-[var(--text-primary)]">
+                            Export Report
+                          </span>
+                          <button
+                            type="button"
+                            aria-label="Close export menu"
+                            onClick={() => setExportMenuOpen(false)}
+                            className="p-1 rounded-md text-[var(--text-secondary)]"
+                          >
+                            <X className="h-4 w-4" />
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => handleExport("xlsx")}
+                          className="w-full flex items-center gap-2.5 rounded-lg px-2.5 py-2.5 sm:py-2 hover:bg-[var(--bg-elevated)] text-left cursor-pointer"
+                        >
+                          <FileSpreadsheet className="h-4 w-4 text-emerald-500 shrink-0" />
+                          <div>
+                            <div className="font-medium">Excel (.xlsx)</div>
+                            <div className="text-[10px] text-[var(--text-muted)]">
+                              Summary + formatted sheet
+                            </div>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => handleExport("pdf")}
+                          className="w-full flex items-center gap-2.5 rounded-lg px-2.5 py-2.5 sm:py-2 hover:bg-[var(--bg-elevated)] text-left cursor-pointer"
+                        >
+                          <FileText className="h-4 w-4 text-rose-500 shrink-0" />
+                          <div>
+                            <div className="font-medium">PDF Report (.pdf)</div>
+                            <div className="text-[10px] text-[var(--text-muted)]">
+                              Client-ready A4 layout
+                            </div>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => handleExport("csv")}
+                          className="w-full flex items-center gap-2.5 rounded-lg px-2.5 py-2.5 sm:py-2 hover:bg-[var(--bg-elevated)] text-left cursor-pointer"
+                        >
+                          <FileText className="h-4 w-4 text-sky-500 shrink-0" />
+                          <span>CSV (.csv UTF-8)</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => handleExport("tsv")}
+                          className="w-full flex items-center gap-2.5 rounded-lg px-2.5 py-2.5 sm:py-2 hover:bg-[var(--bg-elevated)] text-left cursor-pointer"
+                        >
+                          <FileText className="h-4 w-4 text-indigo-500 shrink-0" />
+                          <span>TSV (.tsv)</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => handleExport("json")}
+                          className="w-full flex items-center gap-2.5 rounded-lg px-2.5 py-2.5 sm:py-2 hover:bg-[var(--bg-elevated)] text-left cursor-pointer"
+                        >
+                          <Database className="h-4 w-4 text-amber-500 shrink-0" />
+                          <span>JSON (.json)</span>
+                        </button>
+                        <hr className="border-[var(--border-subtle)] my-1" />
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => handleExport("print")}
+                          className="w-full flex items-center gap-2.5 rounded-lg px-2.5 py-2.5 sm:py-2 hover:bg-[var(--bg-elevated)] text-left cursor-pointer"
+                        >
+                          <Printer className="h-4 w-4 text-[var(--text-secondary)] shrink-0" />
+                          <span>Print / System PDF</span>
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {mode === "studio" ? (
+                  <div className="col-span-2 grid grid-cols-3 gap-2 sm:contents">
                     <button
                       type="button"
                       onClick={() => setSaveOpen(true)}
-                      className="h-9 px-3.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                      className="sm:order-2 justify-center h-9 px-2.5 sm:px-3.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                     >
-                      <Save className="h-3.5 w-3.5" />
-                      Save Report
+                      <Save className="h-3.5 w-3.5 shrink-0" />
+                      <span>Save</span>
+                      <span className="hidden sm:inline">Report</span>
                     </button>
 
                     <button
                       type="button"
                       onClick={copyPortalShareLink}
                       title="Copy client portal link"
-                      className="h-9 px-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                      aria-label="Copy client portal link"
+                      className="sm:order-3 justify-center h-9 px-2.5 sm:px-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                     >
-                      <Share2 className="h-3.5 w-3.5" />
-                      <span className="hidden sm:inline">Share</span>
+                      <Share2 className="h-3.5 w-3.5 shrink-0" />
+                      <span>Share</span>
                     </button>
-                  </>
-                )}
 
-                <button
-                  type="button"
-                  onClick={runQuery}
-                  disabled={queryLoading}
-                  className="h-9 px-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                >
-                  <RefreshCw
-                    className={`h-3.5 w-3.5 ${queryLoading ? "animate-spin" : ""}`}
-                  />
-                  Refresh
-                </button>
-
-                {/* Multi-format Export Dropdown */}
-                <div className="relative">
+                    <button
+                      type="button"
+                      onClick={runQuery}
+                      disabled={queryLoading}
+                      aria-label="Refresh live PMS data"
+                      className="sm:order-4 justify-center h-9 px-2.5 sm:px-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 shrink-0 ${queryLoading ? "animate-spin" : ""}`}
+                      />
+                      <span>Refresh</span>
+                    </button>
+                  </div>
+                ) : (
                   <button
                     type="button"
-                    aria-expanded={exportMenuOpen}
-                    onClick={() => setExportMenuOpen((v) => !v)}
-                    className="h-9 px-3.5 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-90 cursor-pointer"
+                    onClick={runQuery}
+                    disabled={queryLoading}
+                    aria-label="Refresh live PMS data"
+                    className="sm:order-4 justify-center h-10 sm:h-9 px-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
                   >
-                    <Download className="h-3.5 w-3.5" />
-                    Export
-                    <ChevronDown className="h-3.5 w-3.5" />
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 shrink-0 ${queryLoading ? "animate-spin" : ""}`}
+                    />
+                    <span>Refresh</span>
                   </button>
-
-                  {exportMenuOpen && (
-                    <div
-                      role="menu"
-                      className="absolute right-0 mt-1.5 w-52 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-xl p-1.5 z-40 space-y-0.5 text-xs"
-                    >
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => handleExport("xlsx")}
-                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-[var(--bg-elevated)] text-left cursor-pointer"
-                      >
-                        <FileSpreadsheet className="h-4 w-4 text-emerald-500" />
-                        <div>
-                          <div className="font-medium">Excel (.xlsx)</div>
-                          <div className="text-[10px] text-[var(--text-muted)]">
-                            Summary + formatted sheet
-                          </div>
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => handleExport("pdf")}
-                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-[var(--bg-elevated)] text-left cursor-pointer"
-                      >
-                        <FileText className="h-4 w-4 text-rose-500" />
-                        <div>
-                          <div className="font-medium">PDF Report (.pdf)</div>
-                          <div className="text-[10px] text-[var(--text-muted)]">
-                            Client-ready A4 layout
-                          </div>
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => handleExport("csv")}
-                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-[var(--bg-elevated)] text-left cursor-pointer"
-                      >
-                        <FileText className="h-4 w-4 text-sky-500" />
-                        <span>CSV (.csv UTF-8)</span>
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => handleExport("tsv")}
-                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-[var(--bg-elevated)] text-left cursor-pointer"
-                      >
-                        <FileText className="h-4 w-4 text-indigo-500" />
-                        <span>TSV (.tsv)</span>
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => handleExport("json")}
-                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-[var(--bg-elevated)] text-left cursor-pointer"
-                      >
-                        <Database className="h-4 w-4 text-amber-500" />
-                        <span>JSON (.json)</span>
-                      </button>
-                      <hr className="border-[var(--border-subtle)] my-1" />
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => handleExport("print")}
-                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-[var(--bg-elevated)] text-left cursor-pointer"
-                      >
-                        <Printer className="h-4 w-4 text-[var(--text-secondary)]" />
-                        <span>Print / System PDF</span>
-                      </button>
-                    </div>
-                  )}
-                </div>
+                )}
               </div>
             </div>
 
             {/* Saved Reports + Dataset Switcher Row */}
-            <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-[var(--border-subtle)]">
-              <div className="flex items-center gap-1.5 text-xs">
-                <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
-                <span className="font-medium text-[var(--text-secondary)]">Report:</span>
+            <div className="grid grid-cols-1 sm:flex sm:flex-wrap sm:items-center gap-2 pt-2 border-t border-[var(--border-subtle)]">
+              <div className="flex items-center gap-1.5 text-xs min-w-0 w-full sm:w-auto">
+                <Sparkles className="h-3.5 w-3.5 text-[var(--accent)] shrink-0" />
+                <span className="font-medium text-[var(--text-secondary)] shrink-0">Report:</span>
                 <select
                   aria-label="Select saved report"
                   value={selectedTemplateId}
@@ -954,7 +1014,7 @@ export function ReportWorkspace({
                     const tpl = propertyTemplates.find((t) => t.id === e.target.value);
                     if (tpl) applyTemplateToWorkspace(tpl, selectedProperty?.timezone);
                   }}
-                  className="h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium max-w-[260px]"
+                  className="flex-1 sm:flex-none min-w-0 h-9 sm:h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium sm:max-w-[260px]"
                 >
                   {!selectedTemplateId && <option value="">Custom Ad-Hoc View</option>}
                   {propertyTemplates.map((t) => (
@@ -967,14 +1027,14 @@ export function ReportWorkspace({
               </div>
 
               {mode === "studio" && (
-                <div className="flex items-center gap-1.5 text-xs">
-                  <Database className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-                  <span className="font-medium text-[var(--text-secondary)]">Dataset:</span>
+                <div className="flex items-center gap-1.5 text-xs min-w-0 w-full sm:w-auto">
+                  <Database className="h-3.5 w-3.5 text-[var(--text-muted)] shrink-0" />
+                  <span className="font-medium text-[var(--text-secondary)] shrink-0">Dataset:</span>
                   <select
                     aria-label="Select InnGenius dataset"
                     value={dataset}
                     onChange={(e) => switchRawDataset(e.target.value as DatasetKey)}
-                    className="h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium"
+                    className="flex-1 sm:flex-none min-w-0 h-9 sm:h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium"
                   >
                     {DATASET_LIST.map((ds) => (
                       <option key={ds.key} value={ds.key}>
@@ -986,13 +1046,13 @@ export function ReportWorkspace({
               )}
 
               {mode === "studio" && (
-                <div className="flex items-center gap-1.5 text-xs">
-                  <Layers className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                <div className="flex items-center gap-1.5 text-xs min-w-0 w-full sm:w-auto">
+                  <Layers className="h-3.5 w-3.5 text-[var(--text-muted)] shrink-0" />
                   <select
                     aria-label="Group rows by column"
                     value={groupBy ?? ""}
                     onChange={(e) => setGroupBy(e.target.value || null)}
-                    className="h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium"
+                    className="flex-1 sm:flex-none min-w-0 h-9 sm:h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium"
                   >
                     <option value="">Flat Rows (No Grouping)</option>
                     {groupedAllFields.map(([grp, items]) => (
@@ -1008,13 +1068,13 @@ export function ReportWorkspace({
                 </div>
               )}
 
-              <div className="flex items-center gap-1.5 text-xs ml-auto">
-                <span className="text-[var(--text-muted)] hidden sm:inline">Fetch Depth:</span>
+              <div className="flex items-center gap-1.5 text-xs w-full sm:w-auto sm:ml-auto">
+                <span className="text-[var(--text-muted)] shrink-0">Fetch Depth:</span>
                 <select
                   aria-label="Maximum API pages to fetch"
                   value={maxPages}
                   onChange={(e) => setMaxPages(Number(e.target.value))}
-                  className="h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2 text-xs"
+                  className="flex-1 sm:flex-none h-9 sm:h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2 text-xs"
                 >
                   <option value={3}>Fast (3 pages)</option>
                   <option value={8}>Standard (8 pages)</option>
@@ -1025,7 +1085,7 @@ export function ReportWorkspace({
             </div>
 
             {/* Date Picker + Search + Quick Facet Filters */}
-            <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
+            <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2.5 pt-1">
               <DateRangePicker
                 preset={datePreset}
                 startDate={startDate}
@@ -1041,43 +1101,95 @@ export function ReportWorkspace({
                 }}
               />
 
-              <div className="flex flex-wrap items-center gap-2">
-                {facetOptions.map((facet) => (
-                  <select
-                    key={facet.key}
-                    aria-label={`Filter by ${facet.label}`}
-                    value={facetValues[facet.key] || ""}
-                    onChange={(e) =>
-                      setFacetValues((prev) => ({
-                        ...prev,
-                        [facet.key]: e.target.value,
-                      }))
-                    }
-                    className="h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 text-xs max-w-[165px]"
-                  >
-                    <option value="">All {facet.label}</option>
-                    {facet.values.map((v) => (
-                      <option key={v.value} value={v.value}>
-                        {v.value} ({v.count})
-                      </option>
-                    ))}
-                  </select>
-                ))}
+              <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 w-full xl:w-auto">
+                {/* Mobile Search + Collapsible Filter Toggle */}
+                <div className="flex items-center gap-2 w-full sm:w-auto sm:order-2">
+                  <div className="relative flex-1 sm:flex-none">
+                    <Search
+                      className="h-3.5 w-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2"
+                      aria-hidden="true"
+                    />
+                    <input
+                      type="search"
+                      aria-label="Search visible rows"
+                      placeholder="Quick search..."
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      className="h-9 sm:h-8 w-full sm:w-52 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] pl-8 pr-2.5 text-xs"
+                    />
+                  </div>
 
-                <div className="relative">
-                  <Search
-                    className="h-3.5 w-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2"
-                    aria-hidden="true"
-                  />
-                  <input
-                    type="search"
-                    aria-label="Search visible rows"
-                    placeholder="Quick search..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    className="h-8 w-44 sm:w-52 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] pl-8 pr-2.5 text-xs"
-                  />
+                  {facetOptions.length > 0 && (
+                    <button
+                      type="button"
+                      aria-expanded={mobileFiltersOpen}
+                      onClick={() => setMobileFiltersOpen((v) => !v)}
+                      className={`sm:hidden h-9 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 shrink-0 cursor-pointer ${
+                        mobileFiltersOpen || activeFacetEntries.length > 0
+                          ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
+                          : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                      }`}
+                    >
+                      <Filter className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Filters</span>
+                      {activeFacetEntries.length > 0 && (
+                        <span className="rounded-full bg-[var(--accent)] text-[var(--accent-fg)] px-1.5 text-[10px] font-semibold">
+                          {activeFacetEntries.length}
+                        </span>
+                      )}
+                    </button>
+                  )}
                 </div>
+
+                {/* Facet Dropdowns (collapsible on < sm, always inline on sm+) */}
+                {facetOptions.length > 0 && (
+                  <div
+                    className={`${
+                      mobileFiltersOpen ? "grid" : "hidden"
+                    } sm:flex sm:flex-wrap grid-cols-2 items-center gap-2 sm:order-1`}
+                  >
+                    {facetOptions.map((facet) => (
+                      <select
+                        key={facet.key}
+                        aria-label={`Filter by ${facet.label}`}
+                        value={facetValues[facet.key] || ""}
+                        onChange={(e) =>
+                          setFacetValues((prev) => ({
+                            ...prev,
+                            [facet.key]: e.target.value,
+                          }))
+                        }
+                        className="h-9 sm:h-8 w-full sm:w-auto sm:max-w-[165px] rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 text-xs min-w-0"
+                      >
+                        <option value="">All {facet.label}</option>
+                        {facet.values.map((v) => (
+                          <option key={v.value} value={v.value}>
+                            {v.value} ({v.count})
+                          </option>
+                        ))}
+                      </select>
+                    ))}
+                  </div>
+                )}
+
+                {/* Active filter quick-clear chips on mobile when filter drawer is collapsed */}
+                {!mobileFiltersOpen && activeFacetEntries.length > 0 && (
+                  <div className="sm:hidden flex flex-wrap items-center gap-1.5">
+                    {activeFacetEntries.map(([key, val]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() =>
+                          setFacetValues((prev) => ({ ...prev, [key]: "" }))
+                        }
+                        className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] px-2.5 py-1 text-[11px] font-medium cursor-pointer"
+                      >
+                        <span className="truncate max-w-[160px]">{val}</span>
+                        <X className="h-3 w-3 shrink-0" />
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -1110,16 +1222,16 @@ export function ReportWorkspace({
 
           {/* KPI Strip */}
           {computedKpis.length > 0 && (
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
               {computedKpis.map((kpi) => (
                 <div
                   key={kpi.id}
-                  className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3"
+                  className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2.5 sm:px-4 sm:py-3 min-w-0"
                 >
-                  <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                  <div className="text-[11px] font-medium text-[var(--text-muted)] leading-snug">
                     {kpi.label}
                   </div>
-                  <div className="text-lg sm:text-xl font-semibold tracking-tight mt-0.5 font-mono tabular-nums">
+                  <div className="text-base sm:text-xl font-semibold tracking-tight mt-0.5 font-mono tabular-nums break-words">
                     {kpi.value}
                   </div>
                 </div>

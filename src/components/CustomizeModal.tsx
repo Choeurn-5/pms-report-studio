@@ -149,6 +149,7 @@ export function CustomizeModal({
 
   const [colSearch, setColSearch] = useState("");
   const [selectedGroup, setSelectedGroup] = useState<string>("ALL");
+  const [mobileColPane, setMobileColPane] = useState<"browse" | "selected">("browse");
   const [formulaFieldSearch, setFormulaFieldSearch] = useState("");
   const [quickFilterSearch, setQuickFilterSearch] = useState("");
 
@@ -490,17 +491,17 @@ export function CustomizeModal({
         e.preventDefault();
         onClose();
       }}
-      className="m-auto w-[min(96vw,980px)] max-h-[90vh] rounded-2xl p-0 shadow-2xl overflow-hidden open:flex open:flex-col"
+      className="m-0 w-[100dvw] h-[100dvh] max-w-none max-h-[100dvh] rounded-none sm:m-auto sm:w-[min(96dvw,980px)] sm:h-auto sm:max-h-[90dvh] sm:rounded-2xl p-0 shadow-2xl overflow-hidden open:flex open:flex-col"
     >
       {/* Header */}
-      <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+      <div className="flex items-center justify-between gap-2 px-4 sm:px-5 pt-[max(0.875rem,env(safe-area-inset-top))] pb-3 sm:py-4 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]">
         <div className="min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
-            <h1 id="customize-dialog-title" className="text-base font-semibold">
+            <h1 id="customize-dialog-title" className="text-sm sm:text-base font-semibold">
               Customize Report Builder
             </h1>
             <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] px-2 py-0.5 text-[10px] font-semibold">
-              {allAvailableFields.length} PMS Variables Available
+              {allAvailableFields.length} PMS Variables
             </span>
             {discoveredCount > 0 && (
               <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 text-[var(--success)] px-2 py-0.5 text-[10px] font-semibold">
@@ -508,7 +509,7 @@ export function CustomizeModal({
               </span>
             )}
           </div>
-          <p className="text-xs text-[var(--text-muted)] mt-0.5 truncate">
+          <p className="text-[11px] sm:text-xs text-[var(--text-muted)] mt-0.5">
             Dynamic builder for <strong>{datasetDef.name}</strong> — every API field,
             custom formats, formulas, filters, grouping &amp; charts.
           </p>
@@ -517,14 +518,14 @@ export function CustomizeModal({
           type="button"
           aria-label="Close dialog"
           onClick={onClose}
-          className="h-8 w-8 rounded-lg inline-flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] cursor-pointer shrink-0"
+          className="h-9 w-9 sm:h-8 sm:w-8 rounded-lg inline-flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] cursor-pointer shrink-0"
         >
           <X className="h-4 w-4" />
         </button>
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center gap-1 px-5 pt-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/50 overflow-x-auto">
+      <div className="flex items-center gap-1 px-3 sm:px-5 pt-2 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/50 overflow-x-auto no-scrollbar shrink-0">
         {[
           { id: "columns", label: `Columns (${draftCols.length})`, icon: Columns3 },
           { id: "formulas", label: `Formulas (${draftCalc.length})`, icon: Calculator },
@@ -557,12 +558,43 @@ export function CustomizeModal({
       </div>
 
       {/* Body */}
-      <div className="flex-1 overflow-y-auto p-5 space-y-4">
+      <div className="flex-1 overflow-y-auto p-3.5 sm:p-5 space-y-4">
         {/* TAB 1: COLUMNS */}
         {tab === "columns" && (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {/* Left: Available Fields */}
-            <div className="space-y-2.5">
+          <div className="space-y-3">
+            {/* Mobile pane switcher so phone users don't fight nested scrollboxes */}
+            <div className="grid grid-cols-2 gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-1 lg:hidden">
+              <button
+                type="button"
+                onClick={() => setMobileColPane("browse")}
+                className={`h-8 rounded-md text-xs font-semibold cursor-pointer ${
+                  mobileColPane === "browse"
+                    ? "bg-[var(--bg-surface)] text-[var(--accent)] shadow-xs"
+                    : "text-[var(--text-secondary)]"
+                }`}
+              >
+                Browse Fields ({allAvailableFields.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileColPane("selected")}
+                className={`h-8 rounded-md text-xs font-semibold cursor-pointer ${
+                  mobileColPane === "selected"
+                    ? "bg-[var(--bg-surface)] text-[var(--accent)] shadow-xs"
+                    : "text-[var(--text-secondary)]"
+                }`}
+              >
+                Selected Order ({draftCols.length})
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {/* Left: Available Fields */}
+              <div
+                className={`space-y-2.5 ${
+                  mobileColPane === "browse" ? "block" : "hidden lg:block"
+                }`}
+              >
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                   Available Variables ({filteredAvailableFields.length}/{allAvailableFields.length})
@@ -646,7 +678,7 @@ export function CustomizeModal({
                 className="w-full h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 text-xs"
               />
 
-              <div className="max-h-[360px] overflow-y-auto space-y-1 pr-1">
+              <div className="lg:max-h-[360px] lg:overflow-y-auto space-y-1 pr-0.5 lg:pr-1">
                 {filteredAvailableFields.length === 0 ? (
                   <p className="text-xs text-[var(--text-muted)] text-center py-8">
                     No variables match &ldquo;{colSearch}&rdquo;.
@@ -703,8 +735,12 @@ export function CustomizeModal({
             </div>
 
             {/* Right: Active Columns Order, Custom Labels & Format Overrides */}
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between">
+            <div
+              className={`space-y-2.5 ${
+                mobileColPane === "selected" ? "block" : "hidden lg:block"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
                 <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                   Column Order, Custom Labels &amp; Format ({draftCols.length})
                 </h2>
@@ -712,16 +748,16 @@ export function CustomizeModal({
                   <button
                     type="button"
                     onClick={() => setDraftFormats({})}
-                    className="text-[11px] text-[var(--text-secondary)] hover:underline cursor-pointer"
+                    className="text-[11px] text-[var(--text-secondary)] hover:underline cursor-pointer shrink-0"
                   >
                     Reset formats
                   </button>
                 )}
               </div>
-              <div className="max-h-[430px] overflow-y-auto space-y-1.5 pr-1">
+              <div className="lg:max-h-[430px] lg:overflow-y-auto space-y-1.5 pr-0.5 lg:pr-1">
                 {draftCols.length === 0 ? (
                   <p className="text-xs text-[var(--text-muted)] text-center py-10 border border-dashed border-[var(--border-subtle)] rounded-xl">
-                    Select one or more variables from the left panel.
+                    Select one or more variables from Browse Fields.
                   </p>
                 ) : (
                   draftCols.map((key, idx) => {
@@ -731,9 +767,9 @@ export function CustomizeModal({
                     return (
                       <div
                         key={key}
-                        className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2 space-y-1"
+                        className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2 space-y-1.5"
                       >
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5">
                           <span className="text-[11px] font-mono text-[var(--text-muted)] w-5 shrink-0">
                             {idx + 1}.
                           </span>
@@ -747,67 +783,71 @@ export function CustomizeModal({
                                 [key]: e.target.value,
                               }))
                             }
-                            className="flex-1 min-w-0 h-7 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-xs"
+                            className="flex-1 min-w-[140px] h-8 sm:h-7 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-xs"
                           />
-                          <select
-                            aria-label={`Display format for ${meta?.defaultLabel ?? key}`}
-                            value={activeFormat}
-                            onChange={(e) => {
-                              const nextType = e.target.value as ColumnType;
-                              setDraftFormats((prev) => {
-                                const copy = { ...prev };
-                                if (nextType === defaultType) {
-                                  delete copy[key];
-                                } else {
-                                  copy[key] = nextType;
-                                }
-                                return copy;
-                              });
-                            }}
-                            className="h-7 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 text-[11px] shrink-0"
-                          >
-                            {COLUMN_FORMAT_OPTIONS.map((opt) => (
-                              <option key={opt.value} value={opt.value}>
-                                {opt.label}
-                              </option>
-                            ))}
-                          </select>
-                          <button
-                            type="button"
-                            title="Move to top"
-                            aria-label="Move column to top"
-                            disabled={idx === 0}
-                            onClick={() => moveColumnToTop(key)}
-                            className="p-1 rounded hover:bg-[var(--bg-elevated)] disabled:opacity-25 cursor-pointer"
-                          >
-                            <ArrowUpToLine className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            aria-label="Move column up"
-                            disabled={idx === 0}
-                            onClick={() => moveColumn(key, -1)}
-                            className="p-1 rounded hover:bg-[var(--bg-elevated)] disabled:opacity-25 cursor-pointer"
-                          >
-                            <ArrowUp className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            aria-label="Move column down"
-                            disabled={idx === draftCols.length - 1}
-                            onClick={() => moveColumn(key, 1)}
-                            className="p-1 rounded hover:bg-[var(--bg-elevated)] disabled:opacity-25 cursor-pointer"
-                          >
-                            <ArrowDown className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            aria-label="Remove column"
-                            onClick={() => toggleColumn(key)}
-                            className="p-1 rounded text-[var(--danger)] hover:bg-[var(--bg-elevated)] cursor-pointer"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                          <div className="flex items-center gap-1 w-full sm:w-auto pl-6 sm:pl-0 justify-between sm:justify-end">
+                            <select
+                              aria-label={`Display format for ${meta?.defaultLabel ?? key}`}
+                              value={activeFormat}
+                              onChange={(e) => {
+                                const nextType = e.target.value as ColumnType;
+                                setDraftFormats((prev) => {
+                                  const copy = { ...prev };
+                                  if (nextType === defaultType) {
+                                    delete copy[key];
+                                  } else {
+                                    copy[key] = nextType;
+                                  }
+                                  return copy;
+                                });
+                              }}
+                              className="h-8 sm:h-7 flex-1 sm:flex-none rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 text-[11px] shrink-0"
+                            >
+                              {COLUMN_FORMAT_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                            <div className="flex items-center gap-0.5 shrink-0">
+                              <button
+                                type="button"
+                                title="Move to top"
+                                aria-label="Move column to top"
+                                disabled={idx === 0}
+                                onClick={() => moveColumnToTop(key)}
+                                className="p-1.5 sm:p-1 rounded hover:bg-[var(--bg-elevated)] disabled:opacity-25 cursor-pointer"
+                              >
+                                <ArrowUpToLine className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label="Move column up"
+                                disabled={idx === 0}
+                                onClick={() => moveColumn(key, -1)}
+                                className="p-1.5 sm:p-1 rounded hover:bg-[var(--bg-elevated)] disabled:opacity-25 cursor-pointer"
+                              >
+                                <ArrowUp className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label="Move column down"
+                                disabled={idx === draftCols.length - 1}
+                                onClick={() => moveColumn(key, 1)}
+                                className="p-1.5 sm:p-1 rounded hover:bg-[var(--bg-elevated)] disabled:opacity-25 cursor-pointer"
+                              >
+                                <ArrowDown className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label="Remove column"
+                                onClick={() => toggleColumn(key)}
+                                className="p-1.5 sm:p-1 rounded text-[var(--danger)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
                         </div>
                         <div className="pl-6 flex items-center justify-between text-[10px] font-mono text-[var(--text-muted)]">
                           <span className="truncate">
@@ -815,7 +855,7 @@ export function CustomizeModal({
                             {meta ? ` · ${meta.sourceGroup}` : ""}
                           </span>
                           {draftFormats[key] && (
-                            <span className="text-[var(--accent)]">
+                            <span className="text-[var(--accent)] shrink-0">
                               custom format
                             </span>
                           )}
@@ -825,6 +865,7 @@ export function CustomizeModal({
                   })
                 )}
               </div>
+            </div>
             </div>
           </div>
         )}
@@ -1216,7 +1257,7 @@ export function CustomizeModal({
                 <p className="text-[11px] text-[var(--text-secondary)]">
                   Set how rows are sorted automatically when this report opens.
                 </p>
-                <div className="grid grid-cols-[1fr_120px] gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-[1fr_130px] gap-2">
                   <select
                     aria-label="Default sort column"
                     value={draftSortBy?.field ?? ""}
@@ -1562,22 +1603,22 @@ export function CustomizeModal({
       </div>
 
       {/* Footer */}
-      <div className="flex items-center justify-between gap-2 px-5 py-3.5 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+      <div className="flex items-center justify-between gap-2 px-4 sm:px-5 pt-3 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:py-3.5 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0">
         <span className="text-[11px] text-[var(--text-muted)] hidden sm:inline">
           Changes apply immediately — click &ldquo;Save Report&rdquo; in the studio to store permanently.
         </span>
-        <div className="flex items-center gap-2 ml-auto">
+        <div className="flex items-center gap-2 w-full sm:w-auto sm:ml-auto">
           <button
             type="button"
             onClick={onClose}
-            className="h-9 px-4 rounded-lg border border-[var(--border-strong)] text-xs font-medium hover:bg-[var(--bg-elevated)] cursor-pointer"
+            className="flex-1 sm:flex-none h-10 sm:h-9 px-4 rounded-lg border border-[var(--border-strong)] text-xs font-medium hover:bg-[var(--bg-elevated)] cursor-pointer"
           >
             Cancel
           </button>
           <button
             type="button"
             onClick={handleSave}
-            className="h-9 px-4 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold hover:opacity-90 cursor-pointer"
+            className="flex-1 sm:flex-none h-10 sm:h-9 px-4 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold hover:opacity-90 cursor-pointer"
           >
             Apply Changes
           </button>

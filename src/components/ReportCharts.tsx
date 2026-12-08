@@ -120,34 +120,52 @@ export function ReportCharts({
   return (
     <section
       aria-label="Report visualization"
-      className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4"
+      className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 sm:p-4"
     >
-      <div className="flex items-center justify-between mb-3">
-        <div>
-          <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+      <div className="flex items-center justify-between mb-2.5 sm:mb-3">
+        <div className="min-w-0">
+          <h3 className="text-xs sm:text-sm font-semibold text-[var(--text-primary)]">
             {chart.aggregation.toUpperCase()} of {yLabel} by {xLabel}
           </h3>
-          <p className="text-xs text-[var(--text-muted)]">
+          <p className="text-[11px] sm:text-xs text-[var(--text-muted)]">
             Showing top {seriesData.length} groups ({currency})
           </p>
         </div>
       </div>
 
-      <div className="h-[250px] w-full">
+      <div className="h-[220px] sm:h-[260px] w-full">
         <ResponsiveContainer width="100%" height="100%">
           {chart.type === "bar" ? (
-            <BarChart data={seriesData} margin={{ top: 6, right: 12, left: 4, bottom: 8 }}>
+            <BarChart data={seriesData} margin={{ top: 6, right: 8, left: 0, bottom: 6 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="var(--border-subtle)" vertical={false} />
-              <XAxis dataKey="name" tick={{ fontSize: 11, fill: "var(--text-secondary)" }} />
-              <YAxis tickFormatter={formatTick} tick={{ fontSize: 11, fill: "var(--text-secondary)" }} />
+              <XAxis
+                dataKey="name"
+                interval="preserveStartEnd"
+                minTickGap={16}
+                tick={{ fontSize: 10, fill: "var(--text-secondary)" }}
+              />
+              <YAxis
+                width={44}
+                tickFormatter={formatTick}
+                tick={{ fontSize: 10, fill: "var(--text-secondary)" }}
+              />
               <Tooltip contentStyle={tooltipStyle} />
               <Bar dataKey="value" name={yLabel} fill="var(--accent)" radius={[6, 6, 0, 0]} />
             </BarChart>
           ) : chart.type === "line" ? (
-            <LineChart data={seriesData} margin={{ top: 6, right: 12, left: 4, bottom: 8 }}>
+            <LineChart data={seriesData} margin={{ top: 6, right: 8, left: 0, bottom: 6 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="var(--border-subtle)" vertical={false} />
-              <XAxis dataKey="name" tick={{ fontSize: 11, fill: "var(--text-secondary)" }} />
-              <YAxis tickFormatter={formatTick} tick={{ fontSize: 11, fill: "var(--text-secondary)" }} />
+              <XAxis
+                dataKey="name"
+                interval="preserveStartEnd"
+                minTickGap={16}
+                tick={{ fontSize: 10, fill: "var(--text-secondary)" }}
+              />
+              <YAxis
+                width={44}
+                tickFormatter={formatTick}
+                tick={{ fontSize: 10, fill: "var(--text-secondary)" }}
+              />
               <Tooltip contentStyle={tooltipStyle} />
               <Line
                 type="monotone"
@@ -159,10 +177,19 @@ export function ReportCharts({
               />
             </LineChart>
           ) : chart.type === "area" ? (
-            <AreaChart data={seriesData} margin={{ top: 6, right: 12, left: 4, bottom: 8 }}>
+            <AreaChart data={seriesData} margin={{ top: 6, right: 8, left: 0, bottom: 6 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="var(--border-subtle)" vertical={false} />
-              <XAxis dataKey="name" tick={{ fontSize: 11, fill: "var(--text-secondary)" }} />
-              <YAxis tickFormatter={formatTick} tick={{ fontSize: 11, fill: "var(--text-secondary)" }} />
+              <XAxis
+                dataKey="name"
+                interval="preserveStartEnd"
+                minTickGap={16}
+                tick={{ fontSize: 10, fill: "var(--text-secondary)" }}
+              />
+              <YAxis
+                width={44}
+                tickFormatter={formatTick}
+                tick={{ fontSize: 10, fill: "var(--text-secondary)" }}
+              />
               <Tooltip contentStyle={tooltipStyle} />
               <Area
                 type="monotone"
@@ -181,9 +208,9 @@ export function ReportCharts({
                 dataKey="value"
                 nameKey="name"
                 cx="50%"
-                cy="50%"
-                innerRadius={52}
-                outerRadius={90}
+                cy="48%"
+                innerRadius="45%"
+                outerRadius="76%"
                 paddingAngle={2}
               >
                 {seriesData.map((entry, idx) => (
@@ -194,7 +221,7 @@ export function ReportCharts({
                 ))}
               </Pie>
               <Tooltip contentStyle={tooltipStyle} />
-              <Legend wrapperStyle={{ fontSize: "11px" }} />
+              <Legend wrapperStyle={{ fontSize: "10px" }} />
             </PieChart>
           )}
         </ResponsiveContainer>
