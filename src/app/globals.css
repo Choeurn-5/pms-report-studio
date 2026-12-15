@@ -1,5 +1,10 @@
 @import "tailwindcss";
 
+@theme inline {
+  --font-sans: var(--font-geist-sans), var(--font-khmer-sans), var(--font-khmer-noto), "Kantumruy Pro", "Noto Sans Khmer", "Khmer OS System", system-ui, -apple-system, sans-serif;
+  --font-mono: var(--font-geist-mono), var(--font-khmer-sans), var(--font-khmer-noto), "Kantumruy Pro", "Noto Sans Khmer", ui-monospace, SFMono-Regular, monospace;
+}
+
 :root {
   color-scheme: light;
 
@@ -136,9 +141,18 @@ html {
 body {
   background-color: var(--bg-canvas);
   color: var(--text-primary);
-  font-family: var(--font-geist-sans), system-ui, -apple-system, sans-serif;
+  font-family: var(--font-sans);
+  line-height: 1.55;
   overflow-wrap: break-word;
   -webkit-tap-highlight-color: transparent;
+}
+
+input,
+select,
+textarea,
+button {
+  font-family: inherit;
+  line-height: 1.45;
 }
 
 h1,
@@ -214,7 +228,7 @@ dialog::backdrop {
   border-collapse: separate;
   border-spacing: 0;
   font-size: 0.8125rem;
-  line-height: 1.35;
+  line-height: 1.5;
 }
 
 .studio-table thead {
@@ -242,9 +256,14 @@ dialog::backdrop {
 
 .studio-table tbody td,
 .studio-table tbody th {
-  padding: 0.55rem 0.75rem;
+  padding: 0.6rem 0.75rem;
   border-bottom: 1px solid var(--border-subtle);
   vertical-align: middle;
+}
+
+.studio-table td span,
+.studio-table th span {
+  line-height: 1.5;
 }
 
 .studio-table tbody tr:hover td,

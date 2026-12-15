@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Geist, Geist_Mono, Kantumruy_Pro, Noto_Sans_Khmer } from "next/font/google";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -10,6 +10,20 @@ const geistSans = Geist({
 const geistMono = Geist_Mono({
   variable: "--font-geist-mono",
   subsets: ["latin"],
+});
+
+const kantumruyPro = Kantumruy_Pro({
+  variable: "--font-khmer-sans",
+  subsets: ["khmer"],
+  weight: "variable",
+  display: "swap",
+});
+
+const notoSansKhmer = Noto_Sans_Khmer({
+  variable: "--font-khmer-noto",
+  subsets: ["khmer"],
+  weight: "variable",
+  display: "swap",
 });
 
 export const metadata: Metadata = {
@@ -30,7 +44,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      className={`${geistSans.variable} ${geistMono.variable} ${kantumruyPro.variable} ${notoSansKhmer.variable} h-full antialiased`}
       suppressHydrationWarning
     >
       <head>
