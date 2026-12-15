@@ -186,6 +186,15 @@ function mergeWithDefaults(raw: StudioStore | null): StudioStore {
     baseTemplates = [...combinedDefaults, ...baseTemplates];
   }
 
+  const existingIds = new Set(baseTemplates.map((t) => t.id));
+  const hasIgCatalog = baseTemplates.some((t) => t.id.startsWith("tpl-ig-"));
+  if (!hasIgCatalog) {
+    const igDefaults = DEFAULT_REPORT_TEMPLATES.filter(
+      (t) => t.id.startsWith("tpl-ig-") && !existingIds.has(t.id)
+    );
+    baseTemplates = [...baseTemplates, ...igDefaults];
+  }
+
   return {
     properties: baseProps,
     templates: baseTemplates,

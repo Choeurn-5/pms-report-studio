@@ -19,6 +19,7 @@ export async function POST(req: NextRequest) {
       endDate?: string;
       dateField?: string;
       maxPages?: number;
+      forceRefresh?: boolean;
     };
 
     if (
@@ -79,6 +80,7 @@ export async function POST(req: NextRequest) {
       endDate: body.endDate || undefined,
       dateField: body.dateField || undefined,
       maxPages: body.maxPages ?? 8,
+      forceRefresh: Boolean(body.forceRefresh),
     });
 
     return NextResponse.json({

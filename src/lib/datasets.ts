@@ -1,4 +1,4 @@
-import { diffDaysYmd, extractYmd } from "@/lib/dates";
+import { addDaysYmd, diffDaysYmd, extractYmd, getTodayYmd } from "@/lib/dates";
 import type {
   ColumnType,
   CombinedDatasetKey,
@@ -33,13 +33,15 @@ export const COMBINED_DATASET_REQUIREMENTS: Record<CombinedDatasetKey, RawDatase
     "shift_activations",
   ],
   combined_shifts: ["shift_activations", "paymentsdb"],
+  combined_daily: ["reservationdetaileddb", "chargesdb", "paymentsdb"],
 };
 
 export function isCombinedDataset(key: DatasetKey): key is CombinedDatasetKey {
   return (
     key === "combined_ledger" ||
     key === "combined_reservations" ||
-    key === "combined_shifts"
+    key === "combined_shifts" ||
+    key === "combined_daily"
   );
 }
 
@@ -77,6 +79,9 @@ export const DATASET_DEFINITIONS: Record<DatasetKey, DatasetDefinition> = {
       { key: "reservation_id", label: "Reservation ID", type: "number", defaultVisible: false, filterable: true },
       { key: "party_id", label: "Party ID", type: "number", defaultVisible: false, filterable: true },
       { key: "folio_id", label: "Folio ID", type: "number", defaultVisible: false, filterable: true },
+      { key: "is_credit_card", label: "Is Card Payment", type: "boolean", defaultVisible: false, filterable: true, groupable: true },
+      { key: "is_deposit_tx", label: "Is Deposit Tx", type: "boolean", defaultVisible: false, filterable: true, groupable: true },
+      { key: "account_scope", label: "Account Scope", type: "badge", defaultVisible: false, filterable: true, groupable: true },
     ],
   },
 
@@ -107,7 +112,10 @@ export const DATASET_DEFINITIONS: Record<DatasetKey, DatasetDefinition> = {
       { key: "est_room_total", label: "Est. Room Total", type: "currency", defaultVisible: true, aggregatable: true },
       { key: "payments", label: "Payments", type: "currency", defaultVisible: true, aggregatable: true },
       { key: "balance", label: "Balance", type: "currency", defaultVisible: true, aggregatable: true },
+      { key: "balance_status", label: "Balance Status", type: "badge", defaultVisible: false, filterable: true, groupable: true },
+      { key: "has_balance", label: "Has Balance Due", type: "boolean", defaultVisible: false, filterable: true, groupable: true },
       { key: "state", label: "State Code", type: "number", defaultVisible: false, filterable: true, groupable: true },
+      { key: "state_label", label: "Reservation Status", type: "badge", defaultVisible: false, filterable: true, groupable: true },
       { key: "nadult", label: "Adults", type: "number", defaultVisible: false, aggregatable: true },
       { key: "nchild", label: "Children", type: "number", defaultVisible: false, aggregatable: true },
       { key: "total_guests", label: "Guests", type: "number", defaultVisible: true, aggregatable: true },
@@ -176,6 +184,12 @@ export const DATASET_DEFINITIONS: Record<DatasetKey, DatasetDefinition> = {
       { key: "pos_ticket_print_size", label: "Ticket Print Size (JSON)", type: "string", defaultVisible: false, filterable: true, groupable: true },
       { key: "pos_use_payment_gateway", label: "POS Payment Gateway (JSON)", type: "boolean", defaultVisible: false, filterable: true },
       { key: "pos_happy_hour_count", label: "Happy Hour Rules (JSON)", type: "number", defaultVisible: false, aggregatable: true },
+      { key: "charge_category", label: "Charge Category", type: "badge", defaultVisible: false, filterable: true, groupable: true },
+      { key: "account_scope", label: "Account Scope", type: "badge", defaultVisible: false, filterable: true, groupable: true },
+      { key: "is_credit_card", label: "Is Card Payment", type: "boolean", defaultVisible: false, filterable: true, groupable: true },
+      { key: "is_deposit_tx", label: "Is Deposit Tx", type: "boolean", defaultVisible: false, filterable: true, groupable: true },
+      { key: "is_discount", label: "Discount / Adj.", type: "boolean", defaultVisible: false, filterable: true, groupable: true },
+      { key: "state_label", label: "Reservation Status", type: "badge", defaultVisible: false, filterable: true, groupable: true },
     ],
   },
 
@@ -211,6 +225,9 @@ export const DATASET_DEFINITIONS: Record<DatasetKey, DatasetDefinition> = {
       { key: "party_id", label: "Party ID", type: "number", defaultVisible: false, filterable: true },
       { key: "created_day", label: "Created Date", type: "date", defaultVisible: false, filterable: true },
       { key: "datecreated", label: "Created Timestamp", type: "datetime", defaultVisible: false },
+      { key: "charge_category", label: "Charge Category", type: "badge", defaultVisible: false, filterable: true, groupable: true },
+      { key: "account_scope", label: "Account Scope", type: "badge", defaultVisible: false, filterable: true, groupable: true },
+      { key: "is_discount", label: "Discount / Adj.", type: "boolean", defaultVisible: false, filterable: true, groupable: true },
     ],
   },
 
@@ -359,6 +376,12 @@ export const DATASET_DEFINITIONS: Record<DatasetKey, DatasetDefinition> = {
       { key: "pos_ticket_print_size", label: "Ticket Print Size (JSON)", type: "string", defaultVisible: false, filterable: true, groupable: true },
       { key: "pos_use_payment_gateway", label: "POS Payment Gateway (JSON)", type: "boolean", defaultVisible: false, filterable: true },
       { key: "pos_happy_hour_count", label: "Happy Hour Rules (JSON)", type: "number", defaultVisible: false, aggregatable: true },
+      { key: "charge_category", label: "Charge Category", type: "badge", defaultVisible: false, filterable: true, groupable: true },
+      { key: "account_scope", label: "Account Scope", type: "badge", defaultVisible: false, filterable: true, groupable: true },
+      { key: "is_credit_card", label: "Is Card Payment", type: "boolean", defaultVisible: false, filterable: true, groupable: true },
+      { key: "is_deposit_tx", label: "Is Deposit Tx", type: "boolean", defaultVisible: false, filterable: true, groupable: true },
+      { key: "is_discount", label: "Discount / Adj.", type: "boolean", defaultVisible: false, filterable: true, groupable: true },
+      { key: "state_label", label: "Reservation Status", type: "badge", defaultVisible: false, filterable: true, groupable: true },
     ],
   },
 
@@ -394,6 +417,9 @@ export const DATASET_DEFINITIONS: Record<DatasetKey, DatasetDefinition> = {
       { key: "total_withdrawals", label: "Withdrawals", type: "currency", defaultVisible: false, aggregatable: true },
       { key: "net_paid", label: "Net Paid", type: "currency", defaultVisible: true, aggregatable: true },
       { key: "balance", label: "PMS Balance", type: "currency", defaultVisible: true, aggregatable: true },
+      { key: "balance_status", label: "Balance Status", type: "badge", defaultVisible: false, filterable: true, groupable: true },
+      { key: "has_balance", label: "Has Balance Due", type: "boolean", defaultVisible: false, filterable: true, groupable: true },
+      { key: "has_deposit", label: "Has Payment / Deposit", type: "boolean", defaultVisible: false, filterable: true, groupable: true },
       { key: "payment_methods", label: "Payment Methods", type: "badge", defaultVisible: true, filterable: true, groupable: true },
       { key: "shift_names", label: "Shifts", type: "string", defaultVisible: true, filterable: true, groupable: true },
       { key: "charge_count", label: "Charge Items", type: "number", defaultVisible: false, aggregatable: true },
@@ -405,6 +431,7 @@ export const DATASET_DEFINITIONS: Record<DatasetKey, DatasetDefinition> = {
       { key: "gender", label: "Gender", type: "string", defaultVisible: false, filterable: true, groupable: true },
       { key: "dateofbirth", label: "Date of Birth", type: "string", defaultVisible: false, filterable: true },
       { key: "state", label: "State Code", type: "number", defaultVisible: false, filterable: true, groupable: true },
+      { key: "state_label", label: "Reservation Status", type: "badge", defaultVisible: false, filterable: true, groupable: true },
       { key: "nadult", label: "Adults", type: "number", defaultVisible: false, aggregatable: true },
       { key: "nchild", label: "Children", type: "number", defaultVisible: false, aggregatable: true },
       { key: "total_guests", label: "Total Guests", type: "number", defaultVisible: false, aggregatable: true },
@@ -450,6 +477,44 @@ export const DATASET_DEFINITIONS: Record<DatasetKey, DatasetDefinition> = {
       { key: "usercreated", label: "User Created (Full)", type: "string", defaultVisible: false, filterable: true },
       { key: "dateCreated", label: "Created Timestamp", type: "datetime", defaultVisible: false },
       { key: "created_day", label: "Created Date", type: "date", defaultVisible: false, filterable: true },
+    ],
+  },
+
+  combined_daily: {
+    key: "combined_daily",
+    name: "Combined Daily Summary (Audit & Occupancy)",
+    shortName: "Daily Summary",
+    description:
+      "Daily rollup combining Night Audit, Trial Balance, Managers Summary, House Count, and Forecast metrics from live PMS charges, payments, and stays.",
+    defaultDateField: "date",
+    dateFields: [{ key: "date", label: "Business Date" }],
+    fields: [
+      { key: "date", label: "Business Date", type: "date", defaultVisible: true, filterable: true, groupable: true },
+      { key: "occupied_rooms", label: "Occupied Rooms", type: "number", defaultVisible: true, aggregatable: true },
+      { key: "arrivals", label: "Arrivals", type: "number", defaultVisible: true, aggregatable: true },
+      { key: "departures", label: "Departures", type: "number", defaultVisible: true, aggregatable: true },
+      { key: "stayovers", label: "Stayovers", type: "number", defaultVisible: false, aggregatable: true },
+      { key: "adults", label: "Adults", type: "number", defaultVisible: false, aggregatable: true },
+      { key: "children", label: "Children", type: "number", defaultVisible: false, aggregatable: true },
+      { key: "total_guests", label: "Total Guests", type: "number", defaultVisible: true, aggregatable: true },
+      { key: "blocked_rooms", label: "Blocked / OOO", type: "number", defaultVisible: false, aggregatable: true },
+      { key: "cancellations_noshows", label: "Cancel / No-Show", type: "number", defaultVisible: false, aggregatable: true },
+      { key: "new_reservations", label: "Bookings Created", type: "number", defaultVisible: false, aggregatable: true },
+      { key: "room_revenue", label: "Room Revenue", type: "currency", defaultVisible: true, aggregatable: true },
+      { key: "expected_room_revenue", label: "Booked Room Rev (Est.)", type: "currency", defaultVisible: false, aggregatable: true },
+      { key: "adr_estimate", label: "ADR (Est.)", type: "currency", defaultVisible: true, aggregatable: true },
+      { key: "pos_service_revenue", label: "POS / Folio Rev", type: "currency", defaultVisible: true, aggregatable: true },
+      { key: "tax_revenue", label: "Tax & Service", type: "currency", defaultVisible: true, aggregatable: true },
+      { key: "addons_adjustments", label: "Add-ons & Adj.", type: "currency", defaultVisible: false, aggregatable: true },
+      { key: "total_charges", label: "Total Charges", type: "currency", defaultVisible: true, aggregatable: true },
+      { key: "cash_collected", label: "Cash Collected", type: "currency", defaultVisible: true, aggregatable: true },
+      { key: "card_collected", label: "Card Collected", type: "currency", defaultVisible: true, aggregatable: true },
+      { key: "other_collected", label: "Bank / Other", type: "currency", defaultVisible: true, aggregatable: true },
+      { key: "total_collected", label: "Total Collected", type: "currency", defaultVisible: false, aggregatable: true },
+      { key: "deposits_collected", label: "Deposits", type: "currency", defaultVisible: false, aggregatable: true },
+      { key: "withdrawals", label: "Withdrawals", type: "currency", defaultVisible: false, aggregatable: true },
+      { key: "net_cash_flow", label: "Net Cash Flow", type: "currency", defaultVisible: true, aggregatable: true },
+      { key: "charges_vs_cash_variance", label: "Charges - Net Cash", type: "currency", defaultVisible: false, aggregatable: true },
     ],
   },
 };
@@ -501,6 +566,97 @@ function safeParseJsonObj(raw: unknown): Record<string, unknown> {
   }
 }
 
+function getResStateLabel(state: number): string {
+  switch (state) {
+    case 0:
+      return "0 · Reserved / Pending";
+    case 1:
+      return "1 · Checked-In";
+    case 2:
+      return "2 · Checked-Out";
+    case 3:
+      return "3 · Blocked / OOO";
+    case 4:
+      return "4 · No-Show";
+    case 5:
+      return "5 · Cancelled / Closed";
+    default:
+      return String(state);
+  }
+}
+
+function getChargeCategory(typeofcharge: string): string {
+  const k = typeofcharge.toLowerCase();
+  if (k.includes("tax")) return "Tax & Service";
+  if (k === "roomrates" || k.includes("roomrate")) return "Room Revenue";
+  if (k === "folios" || k.includes("folio")) return "POS / Folio Sales";
+  if (k === "addons" || k.includes("addon")) return "Add-ons & Adjustments";
+  return "Other Charges";
+}
+
+function getBalanceStatus(balance: number): string {
+  if (balance > 0.005) return "Balance Due";
+  if (balance < -0.005) return "Credit / Overpaid";
+  return "Settled";
+}
+
+function isCreditCardPayment(
+  paytype: string,
+  creditcard: string,
+  creditcardId: unknown
+): boolean {
+  if (creditcardId !== null && creditcardId !== undefined && Number(creditcardId) > 0) {
+    return true;
+  }
+  if (creditcard.trim() !== "") return true;
+  return /card|visa|master|amex/i.test(paytype);
+}
+
+function isDepositPayment(
+  deposit: number,
+  description: string,
+  paymenttype: string
+): boolean {
+  return (
+    deposit !== 0 ||
+    /deposit/i.test(description) ||
+    /deposit/i.test(paymenttype)
+  );
+}
+
+function isDiscountRecord(
+  amount: number,
+  product: string,
+  description: string,
+  usernote: string
+): boolean {
+  return (
+    amount < 0 ||
+    /discount|adjust|rebate|comp/i.test(product) ||
+    /discount/i.test(description) ||
+    /discount/i.test(usernote)
+  );
+}
+
+function isCityLedgerRecord(
+  partyId: number,
+  whopays: string,
+  paymenttype: string,
+  paytype: string,
+  source: string
+): boolean {
+  const pt = paymenttype.toLowerCase();
+  const pm = paytype.toLowerCase();
+  const src = source.toLowerCase();
+  return (
+    partyId > 0 ||
+    whopays.toLowerCase() === "party" ||
+    pt.includes("party") ||
+    pm.includes("direct bill") ||
+    src.startsWith("party ")
+  );
+}
+
 function withExtraRawFields(
   rawStripped: Record<string, unknown>,
   normalized: NormalizedRow
@@ -525,6 +681,41 @@ export function inferFieldSourceGroup(dataset: DatasetKey, key: string): string 
   if (dataset === "FullProductList") return "Products";
   if (dataset === "chargesdb") return "Charges";
   if (dataset === "shift_activations") return "Shifts";
+
+  if (dataset === "combined_daily") {
+    if (
+      key.includes("cash") ||
+      key.includes("card") ||
+      key.includes("collect") ||
+      key.includes("deposit") ||
+      key === "withdrawals" ||
+      key === "other_collected"
+    ) {
+      return "Funds";
+    }
+    if (
+      key.includes("revenue") ||
+      key.includes("charges") ||
+      key === "addons_adjustments" ||
+      key === "adr_estimate"
+    ) {
+      return "Charges";
+    }
+    if (
+      key.includes("rooms") ||
+      key === "arrivals" ||
+      key === "departures" ||
+      key === "stayovers" ||
+      key === "adults" ||
+      key === "children" ||
+      key === "total_guests" ||
+      key === "cancellations_noshows" ||
+      key === "new_reservations"
+    ) {
+      return "Reservations";
+    }
+    return "Core";
+  }
 
   // Combined datasets grouping by domain
   if (
@@ -553,7 +744,10 @@ export function inferFieldSourceGroup(dataset: DatasetKey, key: string): string 
     key === "total_deposits" ||
     key === "total_withdraw" ||
     key === "total_withdrawals" ||
-    key === "description"
+    key === "description" ||
+    key === "is_credit_card" ||
+    key === "is_deposit_tx" ||
+    key === "has_deposit"
   ) {
     return "Funds";
   }
@@ -581,13 +775,17 @@ export function inferFieldSourceGroup(dataset: DatasetKey, key: string): string 
     key === "room_charges" ||
     key === "tax_charges" ||
     key === "other_charges" ||
-    key === "total_charges"
+    key === "total_charges" ||
+    key === "is_discount"
   ) {
     return "Charges";
   }
   if (
     key.startsWith("res_") ||
     key.startsWith("room") ||
+    key.startsWith("balance") ||
+    key === "has_balance" ||
+    key === "state_label" ||
     key === "reservation_id" ||
     key === "guest_name" ||
     key === "firstname" ||
@@ -606,11 +804,11 @@ export function inferFieldSourceGroup(dataset: DatasetKey, key: string): string 
     key === "total_guests" ||
     key === "avg_rate" ||
     key === "est_room_total" ||
-    key === "balance" ||
     key === "state" ||
     key === "party" ||
     key === "party_id" ||
-    key === "usernote"
+    key === "usernote" ||
+    key === "account_scope"
   ) {
     return "Reservations";
   }
@@ -717,13 +915,19 @@ export function normalizeDatasetRows(
         const withdraw = num(d.withdraw);
         const added = num(d.added);
         const dateStr = str(d.date);
+        const paymenttype = str(d.paymenttype);
+        const paytype = str(d.paytype) || "Unspecified";
+        const creditcard = str(d.creditcard);
+        const description = str(d.description);
+        const source = str(d.source);
+        const partyId = num(d.party_id);
         return withExtraRawFields(d, {
           id: num(d.id),
           date: dateStr,
           date_day: extractYmd(dateStr) ?? "",
-          paymenttype: str(d.paymenttype),
-          paytype: str(d.paytype) || "Unspecified",
-          creditcard: str(d.creditcard),
+          paymenttype,
+          paytype,
+          creditcard,
           guestname: str(d.guestname),
           room: str(d.room) || "-",
           collect,
@@ -731,8 +935,8 @@ export function normalizeDatasetRows(
           withdraw,
           added,
           net_amount: Number((collect + deposit - withdraw).toFixed(2)),
-          source: str(d.source),
-          description: str(d.description),
+          source,
+          description,
           staff_user: staffName(d.usercreated),
           usercreated: str(d.usercreated),
           shift_id: num(d.shift_id),
@@ -742,8 +946,19 @@ export function normalizeDatasetRows(
               ? null
               : num(d.creditcard_id),
           reservation_id: num(d.reservation_id),
-          party_id: num(d.party_id),
+          party_id: partyId,
           folio_id: num(d.folio_id),
+          is_credit_card: isCreditCardPayment(paytype, creditcard, d.creditcard_id),
+          is_deposit_tx: isDepositPayment(deposit, description, paymenttype),
+          account_scope: isCityLedgerRecord(
+            partyId,
+            "",
+            paymenttype,
+            paytype,
+            source
+          )
+            ? "City Ledger / Party"
+            : "Guest Folio",
         });
       }
 
@@ -761,6 +976,8 @@ export function normalizeDatasetRows(
         const avgRate = Number(num(d.avg_rate).toFixed(2));
         const nadult = num(d.nadult);
         const nchild = num(d.nchild);
+        const balance = Number(num(d.balance).toFixed(2));
+        const stateCode = num(d.state);
         return withExtraRawFields(d, {
           id: num(d.id),
           cindate,
@@ -776,8 +993,11 @@ export function normalizeDatasetRows(
           avg_rate: avgRate,
           est_room_total: Number((avgRate * nights).toFixed(2)),
           payments: Number(num(d.payments).toFixed(2)),
-          balance: Number(num(d.balance).toFixed(2)),
-          state: num(d.state),
+          balance,
+          balance_status: getBalanceStatus(balance),
+          has_balance: balance > 0.005,
+          state: stateCode,
+          state_label: getResStateLabel(stateCode),
           nadult,
           nchild,
           total_guests: nadult + nchild,
@@ -849,15 +1069,20 @@ export function normalizeDatasetRows(
 
       case "chargesdb": {
         const chargedate = extractYmd(str(d.chargedate)) ?? str(d.chargedate);
+        const typeofcharge = str(d.typeofcharge) || "charge";
+        const product = str(d.product) || "Unspecified";
+        const whopays = str(d.whopays) || "guest";
+        const amount = Number(num(d.amount).toFixed(4));
+        const partyId = num(d.party_id);
         return withExtraRawFields(d, {
           id: num(d.id),
           chargedate,
-          typeofcharge: str(d.typeofcharge) || "charge",
-          product: str(d.product) || "Unspecified",
+          typeofcharge,
+          product,
           tax: str(d.tax) || "None",
-          whopays: str(d.whopays) || "guest",
+          whopays,
           qty: Number(num(d.qty).toFixed(2)),
-          amount: Number(num(d.amount).toFixed(4)),
+          amount,
           cindate: extractYmd(str(d.cindate)) ?? str(d.cindate),
           coutdate: extractYmd(str(d.coutdate)) ?? str(d.coutdate),
           staff_user: staffName(d.usercreated),
@@ -867,9 +1092,14 @@ export function normalizeDatasetRows(
           folioitem_id: num(d.folioitem_id),
           reservationaddon_id: num(d.reservationaddon_id),
           reservationdailyrate_id: num(d.reservationdailyrate_id),
-          party_id: num(d.party_id),
+          party_id: partyId,
           created_day: extractYmd(str(d.datecreated)) ?? "",
           datecreated: str(d.datecreated),
+          charge_category: getChargeCategory(typeofcharge),
+          account_scope: isCityLedgerRecord(partyId, whopays, "", "", "")
+            ? "City Ledger / Party"
+            : "Guest Folio",
+          is_discount: isDiscountRecord(amount, product, "", ""),
         });
       }
 
@@ -1044,6 +1274,23 @@ export function buildCombinedLedgerRows(input: {
       pos_ticket_print_size: "",
       pos_use_payment_gateway: false,
       pos_happy_hour_count: 0,
+      charge_category: "Funds Receipt",
+      account_scope: String(
+        p.account_scope ||
+          (isCityLedgerRecord(
+            Number(p.party_id) || 0,
+            "",
+            String(p.paymenttype || ""),
+            String(p.paytype || ""),
+            String(p.source || "")
+          )
+            ? "City Ledger / Party"
+            : "Guest Folio")
+      ),
+      is_credit_card: Boolean(p.is_credit_card),
+      is_deposit_tx: Boolean(p.is_deposit_tx),
+      is_discount: Number(p.net_amount ?? 0) < 0 || /discount/i.test(String(res?.usernote || "")),
+      state_label: res ? String(res.state_label || getResStateLabel(Number(res.state ?? 0))) : "—",
     };
     for (const [k, v] of Object.entries(p)) {
       if (!knownPayKeys.has(k) && !(k in row)) {
@@ -1166,6 +1413,25 @@ export function buildCombinedLedgerRows(input: {
       pos_ticket_print_size: String(prod?.pos_ticket_print_size || ""),
       pos_use_payment_gateway: prod ? Boolean(prod.pos_use_payment_gateway) : false,
       pos_happy_hour_count: prod ? Number(prod.pos_happy_hour_count ?? 0) : 0,
+      charge_category: String(
+        c.charge_category || getChargeCategory(String(c.typeofcharge || ""))
+      ),
+      account_scope: String(
+        c.account_scope ||
+          (isCityLedgerRecord(
+            Number(c.party_id) || 0,
+            String(c.whopays || ""),
+            "",
+            "",
+            ""
+          )
+            ? "City Ledger / Party"
+            : "Guest Folio")
+      ),
+      is_credit_card: false,
+      is_deposit_tx: false,
+      is_discount: Boolean(c.is_discount) || /discount/i.test(String(res?.usernote || "")),
+      state_label: res ? String(res.state_label || getResStateLabel(Number(res.state ?? 0))) : "—",
     };
     for (const [k, v] of Object.entries(c)) {
       if (!knownChargeKeys.has(k) && !(k in row)) {
@@ -1259,6 +1525,10 @@ export function buildCombinedReservationRows(input: {
     const id = Number(r.id) || 0;
     const chg = chargesByRes.get(id);
     const pay = payByRes.get(id);
+    const balance = Number(r.balance ?? 0);
+    const netPaid = Number((pay?.net ?? 0).toFixed(2));
+    const totalDeposits = Number((pay?.deposit ?? 0).toFixed(2));
+    const stateCode = Number(r.state ?? 0);
     return {
       ...r,
       room_charges: Number((chg?.room ?? 0).toFixed(2)),
@@ -1267,12 +1537,193 @@ export function buildCombinedReservationRows(input: {
       total_charges: Number((chg?.total ?? 0).toFixed(2)),
       charge_count: chg?.count ?? 0,
       total_collected: Number((pay?.collect ?? 0).toFixed(2)),
-      total_deposits: Number((pay?.deposit ?? 0).toFixed(2)),
+      total_deposits: totalDeposits,
       total_withdrawals: Number((pay?.withdraw ?? 0).toFixed(2)),
-      net_paid: Number((pay?.net ?? 0).toFixed(2)),
+      net_paid: netPaid,
       payment_count: pay?.count ?? 0,
+      balance_status: getBalanceStatus(balance),
+      has_balance: balance > 0.005,
+      has_deposit: netPaid > 0 || totalDeposits > 0 || Number(r.payments ?? 0) > 0,
+      state_label: String(r.state_label || getResStateLabel(stateCode)),
       payment_methods: pay && pay.methods.size > 0 ? Array.from(pay.methods).join(", ") : "—",
       shift_names: pay && pay.shifts.size > 0 ? Array.from(pay.shifts).join(", ") : "—",
+    };
+  });
+}
+
+export function buildCombinedDailyRows(input: {
+  reservations: NormalizedRow[];
+  charges: NormalizedRow[];
+  payments: NormalizedRow[];
+  startDate?: string;
+  endDate?: string;
+  timeZone?: string;
+}): NormalizedRow[] {
+  const dateSet = new Set<string>();
+
+  if (input.startDate && input.endDate && input.startDate <= input.endDate) {
+    const span = Math.min(180, Math.max(0, diffDaysYmd(input.startDate, input.endDate) ?? 0));
+    for (let i = 0; i <= span; i++) {
+      dateSet.add(addDaysYmd(input.startDate, i));
+    }
+  } else {
+    for (const c of input.charges) {
+      const d = extractYmd(c.chargedate);
+      if (d) dateSet.add(d);
+    }
+    for (const p of input.payments) {
+      const d = extractYmd(p.date_day);
+      if (d) dateSet.add(d);
+    }
+    for (const r of input.reservations) {
+      const cin = extractYmd(r.cindate);
+      const cout = extractYmd(r.coutdate);
+      if (cin) dateSet.add(cin);
+      if (cout) dateSet.add(cout);
+    }
+    if (dateSet.size === 0) {
+      dateSet.add(getTodayYmd(input.timeZone));
+    }
+  }
+
+  let dates = Array.from(dateSet).sort((a, b) => b.localeCompare(a));
+  if (input.startDate) dates = dates.filter((d) => d >= input.startDate!);
+  if (input.endDate) dates = dates.filter((d) => d <= input.endDate!);
+
+  const chargesByDay = new Map<
+    string,
+    { room: number; pos: number; tax: number; addons: number; total: number }
+  >();
+  for (const c of input.charges) {
+    const day = extractYmd(c.chargedate);
+    if (!day) continue;
+    const agg = chargesByDay.get(day) ?? {
+      room: 0,
+      pos: 0,
+      tax: 0,
+      addons: 0,
+      total: 0,
+    };
+    const amt = Number(c.amount ?? 0);
+    const cat = String(c.charge_category || getChargeCategory(String(c.typeofcharge || "")));
+    if (cat === "Room Revenue") agg.room += amt;
+    else if (cat === "Tax & Service") agg.tax += amt;
+    else if (cat === "POS / Folio Sales") agg.pos += amt;
+    else agg.addons += amt;
+    agg.total += amt;
+    chargesByDay.set(day, agg);
+  }
+
+  const payByDay = new Map<
+    string,
+    { cash: number; card: number; other: number; collect: number; deposit: number; withdraw: number; net: number }
+  >();
+  for (const p of input.payments) {
+    const day = extractYmd(p.date_day);
+    if (!day) continue;
+    const agg = payByDay.get(day) ?? {
+      cash: 0,
+      card: 0,
+      other: 0,
+      collect: 0,
+      deposit: 0,
+      withdraw: 0,
+      net: 0,
+    };
+    const collect = Number(p.collect ?? 0);
+    const deposit = Number(p.deposit ?? 0);
+    const withdraw = Number(p.withdraw ?? 0);
+    const net = Number(p.net_amount ?? 0);
+    const method = String(p.paytype || "").toLowerCase();
+    if (p.is_credit_card) agg.card += collect;
+    else if (method.includes("cash")) agg.cash += collect;
+    else agg.other += collect;
+    agg.collect += collect;
+    agg.deposit += deposit;
+    agg.withdraw += withdraw;
+    agg.net += net;
+    payByDay.set(day, agg);
+  }
+
+  return dates.map((day) => {
+    let arrivals = 0;
+    let departures = 0;
+    let stayovers = 0;
+    let occupiedRooms = 0;
+    let adults = 0;
+    let children = 0;
+    let blockedRooms = 0;
+    let cancellationsNoshows = 0;
+    let newReservations = 0;
+    let expectedRoomRev = 0;
+
+    for (const r of input.reservations) {
+      const cin = extractYmd(r.cindate);
+      const cout = extractYmd(r.coutdate);
+      const created = extractYmd(r.created_day);
+      const st = Number(r.state ?? 0);
+
+      if (created === day) newReservations += 1;
+
+      if (st === 3) {
+        if (cin && cout && cin <= day && cout > day) blockedRooms += 1;
+        continue;
+      }
+      if (st === 4 || st === 5) {
+        if (cin === day) cancellationsNoshows += 1;
+        continue;
+      }
+
+      if (!cin || !cout) continue;
+      if (cin === day) arrivals += 1;
+      if (cout === day) departures += 1;
+      const inStay =
+        (cin <= day && cout > day) || (cin === day && cout === day);
+      if (inStay) {
+        occupiedRooms += 1;
+        if (cin < day && cout > day) stayovers += 1;
+        adults += Number(r.nadult ?? 0);
+        children += Number(r.nchild ?? 0);
+        expectedRoomRev += Number(r.avg_rate ?? 0);
+      }
+    }
+
+    const chg = chargesByDay.get(day);
+    const pay = payByDay.get(day);
+    const roomRev = Number((chg?.room ?? 0).toFixed(2));
+    const expRoomRev = Number(expectedRoomRev.toFixed(2));
+    const totalCharges = Number((chg?.total ?? 0).toFixed(2));
+    const netCash = Number((pay?.net ?? 0).toFixed(2));
+    const adrBase = roomRev > 0 ? roomRev : expRoomRev;
+
+    return {
+      date: day,
+      occupied_rooms: occupiedRooms,
+      arrivals,
+      departures,
+      stayovers,
+      adults,
+      children,
+      total_guests: adults + children,
+      blocked_rooms: blockedRooms,
+      cancellations_noshows: cancellationsNoshows,
+      new_reservations: newReservations,
+      room_revenue: roomRev,
+      expected_room_revenue: expRoomRev,
+      adr_estimate:
+        occupiedRooms > 0 ? Number((adrBase / occupiedRooms).toFixed(2)) : 0,
+      pos_service_revenue: Number((chg?.pos ?? 0).toFixed(2)),
+      tax_revenue: Number((chg?.tax ?? 0).toFixed(2)),
+      addons_adjustments: Number((chg?.addons ?? 0).toFixed(2)),
+      total_charges: totalCharges,
+      cash_collected: Number((pay?.cash ?? 0).toFixed(2)),
+      card_collected: Number((pay?.card ?? 0).toFixed(2)),
+      other_collected: Number((pay?.other ?? 0).toFixed(2)),
+      total_collected: Number((pay?.collect ?? 0).toFixed(2)),
+      deposits_collected: Number((pay?.deposit ?? 0).toFixed(2)),
+      withdrawals: Number((pay?.withdraw ?? 0).toFixed(2)),
+      net_cash_flow: netCash,
+      charges_vs_cash_variance: Number((totalCharges - netCash).toFixed(2)),
     };
   });
 }
@@ -1659,4 +2110,1427 @@ export const DEFAULT_REPORT_TEMPLATES: ReportTemplate[] = [
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
   },
+  ...buildInnGeniusCatalogTemplates(),
 ];
+
+function buildInnGeniusCatalogTemplates(): ReportTemplate[] {
+  const t = (
+    cfg: Pick<
+      ReportTemplate,
+      | "id"
+      | "name"
+      | "description"
+      | "category"
+      | "dataset"
+      | "dateField"
+      | "defaultDatePreset"
+      | "visibleColumns"
+      | "chart"
+      | "kpis"
+    > &
+      Partial<
+        Pick<
+          ReportTemplate,
+          | "filters"
+          | "filterLogic"
+          | "groupBy"
+          | "sortBy"
+          | "quickFilterFields"
+          | "columnAliases"
+          | "calculatedFields"
+        >
+      >
+  ): ReportTemplate => ({
+    propertyIds: [],
+    clientVisible: true,
+    columnAliases: cfg.columnAliases ?? {},
+    calculatedFields: cfg.calculatedFields ?? [],
+    filters: cfg.filters ?? [],
+    filterLogic: cfg.filterLogic ?? "AND",
+    groupBy: cfg.groupBy ?? null,
+    sortBy: cfg.sortBy ?? null,
+    quickFilterFields: cfg.quickFilterFields,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    id: cfg.id,
+    name: cfg.name,
+    description: cfg.description,
+    category: cfg.category,
+    dataset: cfg.dataset,
+    dateField: cfg.dateField,
+    defaultDatePreset: cfg.defaultDatePreset,
+    visibleColumns: cfg.visibleColumns,
+    chart: cfg.chart,
+    kpis: cfg.kpis,
+  });
+
+  return [
+    // --- SALES & POS ---
+    t({
+      id: "tpl-ig-inventory-sales",
+      name: "Inventory Sales Report",
+      description:
+        "Detailed sales for all products and services sold during a period, grouped by category with quantities, amounts, taxes, and outlets.",
+      category: "Sales & POS",
+      dataset: "combined_ledger",
+      dateField: "activity_date",
+      defaultDatePreset: "last_30_days",
+      visibleColumns: [
+        "activity_date",
+        "product_name",
+        "category_name",
+        "pos_point_name",
+        "account_code",
+        "qty",
+        "charge_amount",
+        "tax",
+        "whopays",
+        "guest_name",
+        "roomno",
+      ],
+      filters: [
+        { id: "f1", field: "entry_type", operator: "equals", value: "Charge" },
+        {
+          id: "f2",
+          field: "charge_category",
+          operator: "in",
+          value: "POS / Folio Sales, Add-ons & Adjustments",
+        },
+      ],
+      groupBy: "category_name",
+      sortBy: { field: "charge_amount", desc: true },
+      quickFilterFields: ["category_name", "pos_point_name", "account_code", "tax"],
+      chart: { type: "bar", xField: "category_name", yField: "charge_amount", aggregation: "sum" },
+      kpis: [
+        { id: "k1", label: "Inventory Sales", field: "charge_amount", aggregation: "sum", format: "currency" },
+        { id: "k2", label: "Total Qty Sold", field: "qty", aggregation: "sum", format: "number" },
+        { id: "k3", label: "Line Items", field: "entry_uid", aggregation: "count", format: "number" },
+        { id: "k4", label: "Unique Products", field: "product_name", aggregation: "distinct", format: "number" },
+      ],
+    }),
+    t({
+      id: "tpl-ig-inventory-tx-detail",
+      name: "Inventory Transaction Detail",
+      description:
+        "Itemized POS and product sales records including quantities, unit prices, taxes, guest/room transfer details, and outlet.",
+      category: "Sales & POS",
+      dataset: "combined_ledger",
+      dateField: "activity_date",
+      defaultDatePreset: "last_30_days",
+      visibleColumns: [
+        "activity_timestamp",
+        "product_name",
+        "category_name",
+        "pos_point_name",
+        "qty",
+        "price_excluding_tax",
+        "charge_amount",
+        "tax",
+        "guest_name",
+        "roomno",
+        "staff_user",
+      ],
+      filters: [
+        { id: "f1", field: "entry_type", operator: "equals", value: "Charge" },
+        {
+          id: "f2",
+          field: "charge_category",
+          operator: "in",
+          value: "POS / Folio Sales, Add-ons & Adjustments",
+        },
+      ],
+      sortBy: { field: "activity_timestamp", desc: true },
+      quickFilterFields: ["pos_point_name", "category_name", "product_name", "staff_user"],
+      chart: { type: "bar", xField: "pos_point_name", yField: "charge_amount", aggregation: "sum" },
+      kpis: [
+        { id: "k1", label: "Total Sales", field: "charge_amount", aggregation: "sum", format: "currency" },
+        { id: "k2", label: "Units Sold", field: "qty", aggregation: "sum", format: "number" },
+        { id: "k3", label: "Transactions", field: "entry_uid", aggregation: "count", format: "number" },
+        { id: "k4", label: "POS Outlets", field: "pos_point_name", aggregation: "distinct", format: "number" },
+      ],
+    }),
+    t({
+      id: "tpl-ig-inventory-list-view",
+      name: "Inventory Report List View",
+      description:
+        "Flat list of product sales and folio transfers showing quantities, amounts, taxes, folio IDs, and staff.",
+      category: "Sales & POS",
+      dataset: "chargesdb",
+      dateField: "chargedate",
+      defaultDatePreset: "last_30_days",
+      visibleColumns: [
+        "id",
+        "chargedate",
+        "typeofcharge",
+        "product",
+        "qty",
+        "amount",
+        "tax",
+        "whopays",
+        "reservation_id",
+        "folio_id",
+        "staff_user",
+      ],
+      filters: [
+        { id: "f1", field: "typeofcharge", operator: "in", value: "folios, addons" },
+      ],
+      sortBy: { field: "chargedate", desc: true },
+      quickFilterFields: ["typeofcharge", "tax", "whopays", "staff_user"],
+      chart: { type: "bar", xField: "product", yField: "amount", aggregation: "sum" },
+      kpis: [
+        { id: "k1", label: "Product Sales", field: "amount", aggregation: "sum", format: "currency" },
+        { id: "k2", label: "Total Qty", field: "qty", aggregation: "sum", format: "number" },
+        { id: "k3", label: "Items", field: "id", aggregation: "count", format: "number" },
+        { id: "k4", label: "Unique Products", field: "product", aggregation: "distinct", format: "number" },
+      ],
+    }),
+    t({
+      id: "tpl-ig-sales-report",
+      name: "Sales Report (All Departments)",
+      description:
+        "All guest charges across room rates, POS services, add-ons, and taxes broken down by revenue department.",
+      category: "Sales & POS",
+      dataset: "combined_ledger",
+      dateField: "activity_date",
+      defaultDatePreset: "last_30_days",
+      visibleColumns: [
+        "activity_date",
+        "charge_category",
+        "product_name",
+        "category_name",
+        "tax",
+        "qty",
+        "charge_amount",
+        "guest_name",
+        "roomno",
+        "whopays",
+        "staff_user",
+      ],
+      filters: [{ id: "f1", field: "entry_type", operator: "equals", value: "Charge" }],
+      groupBy: "charge_category",
+      sortBy: { field: "charge_amount", desc: true },
+      quickFilterFields: ["charge_category", "category_name", "tax", "whopays"],
+      chart: { type: "pie", xField: "charge_category", yField: "charge_amount", aggregation: "sum" },
+      kpis: [
+        { id: "k1", label: "Total Gross Sales", field: "charge_amount", aggregation: "sum", format: "currency" },
+        { id: "k2", label: "Charge Entries", field: "entry_uid", aggregation: "count", format: "number" },
+        { id: "k3", label: "Avg Charge", field: "charge_amount", aggregation: "avg", format: "currency" },
+        { id: "k4", label: "Departments", field: "charge_category", aggregation: "distinct", format: "number" },
+      ],
+    }),
+    t({
+      id: "tpl-ig-bill-addon-charges",
+      name: "Bill Addon Charges",
+      description:
+        "Extra services and add-ons posted directly to guest bills such as transfers, room service, spa, or minibar.",
+      category: "Sales & POS",
+      dataset: "combined_ledger",
+      dateField: "activity_date",
+      defaultDatePreset: "last_30_days",
+      visibleColumns: [
+        "activity_date",
+        "reservation_id",
+        "guest_name",
+        "roomno",
+        "product_name",
+        "qty",
+        "charge_amount",
+        "tax",
+        "whopays",
+        "staff_user",
+      ],
+      filters: [
+        { id: "f1", field: "entry_type", operator: "equals", value: "Charge" },
+        { id: "f2", field: "charge_category", operator: "equals", value: "Add-ons & Adjustments" },
+      ],
+      sortBy: { field: "activity_date", desc: true },
+      quickFilterFields: ["product_name", "whopays", "tax", "staff_user"],
+      chart: { type: "bar", xField: "product_name", yField: "charge_amount", aggregation: "sum" },
+      kpis: [
+        { id: "k1", label: "Total Add-on Revenue", field: "charge_amount", aggregation: "sum", format: "currency" },
+        { id: "k2", label: "Addon Count", field: "entry_uid", aggregation: "count", format: "number" },
+        { id: "k3", label: "Total Qty", field: "qty", aggregation: "sum", format: "number" },
+      ],
+    }),
+    t({
+      id: "tpl-ig-lodging-discounts",
+      name: "Lodging Discounts & Adjustments",
+      description:
+        "Negative adjustment charges, rebates, and reservations carrying discount remarks in PMS notes.",
+      category: "Sales & POS",
+      dataset: "combined_ledger",
+      dateField: "activity_date",
+      defaultDatePreset: "last_30_days",
+      visibleColumns: [
+        "activity_date",
+        "entry_type",
+        "reservation_id",
+        "guest_name",
+        "roomno",
+        "product_name",
+        "charge_amount",
+        "net_cash_flow",
+        "usernote",
+        "description",
+        "staff_user",
+      ],
+      filters: [{ id: "f1", field: "is_discount", operator: "equals", value: "true" }],
+      sortBy: { field: "activity_date", desc: true },
+      quickFilterFields: ["entry_type", "product_name", "staff_user"],
+      chart: { type: "bar", xField: "product_name", yField: "charge_amount", aggregation: "sum" },
+      kpis: [
+        { id: "k1", label: "Adjustment Charges", field: "charge_amount", aggregation: "sum", format: "currency" },
+        { id: "k2", label: "Refund / Cash Adj.", field: "net_cash_flow", aggregation: "sum", format: "currency" },
+        { id: "k3", label: "Flagged Entries", field: "entry_uid", aggregation: "count", format: "number" },
+      ],
+    }),
+
+    // --- CHANNELS & REVENUE ---
+    t({
+      id: "tpl-ig-revenue-by-source",
+      name: "Revenue by Source",
+      description:
+        "Reservation revenue breakdown by booking channel including room charges, taxes, POS charges, net paid, and balances.",
+      category: "Channels & Revenue",
+      dataset: "combined_reservations",
+      dateField: "cindate",
+      defaultDatePreset: "last_30_days",
+      visibleColumns: [
+        "id",
+        "source",
+        "guest_name",
+        "cindate",
+        "nights",
+        "room_charges",
+        "tax_charges",
+        "other_charges",
+        "total_charges",
+        "net_paid",
+        "balance",
+      ],
+      groupBy: "source",
+      sortBy: { field: "total_charges", desc: true },
+      quickFilterFields: ["source", "roomtype", "balance_status"],
+      chart: { type: "bar", xField: "source", yField: "total_charges", aggregation: "sum" },
+      kpis: [
+        { id: "k1", label: "Total Charges", field: "total_charges", aggregation: "sum", format: "currency" },
+        { id: "k2", label: "Room Charges", field: "room_charges", aggregation: "sum", format: "currency" },
+        { id: "k3", label: "Net Collected", field: "net_paid", aggregation: "sum", format: "currency" },
+        { id: "k4", label: "Bookings", field: "id", aggregation: "count", format: "number" },
+      ],
+    }),
+    t({
+      id: "tpl-ig-lodging-sales-channel",
+      name: "Lodging Sales Channel Report",
+      description:
+        "Channel production across OTAs and direct bookings (tip: add a commission formula column in Customize > Formulas).",
+      category: "Channels & Revenue",
+      dataset: "combined_reservations",
+      dateField: "cindate",
+      defaultDatePreset: "last_30_days",
+      visibleColumns: [
+        "source",
+        "id",
+        "guest_name",
+        "roomtype",
+        "nights",
+        "avg_rate",
+        "room_charges",
+        "tax_charges",
+        "total_charges",
+        "net_paid",
+        "balance",
+      ],
+      groupBy: "source",
+      sortBy: { field: "room_charges", desc: true },
+      quickFilterFields: ["source", "roomtype", "state_label"],
+      chart: { type: "bar", xField: "source", yField: "room_charges", aggregation: "sum" },
+      kpis: [
+        { id: "k1", label: "Room Revenue", field: "room_charges", aggregation: "sum", format: "currency" },
+        { id: "k2", label: "Room Nights", field: "nights", aggregation: "sum", format: "number" },
+        { id: "k3", label: "Avg ADR", field: "avg_rate", aggregation: "avg", format: "currency" },
+        { id: "k4", label: "Sales Channels", field: "source", aggregation: "distinct", format: "number" },
+      ],
+    }),
+    t({
+      id: "tpl-ig-inbound-marketing",
+      name: "Inbound Marketing",
+      description:
+        "Guest origin countries, marketing channels, room assignments, and revenue generated per reservation.",
+      category: "Channels & Revenue",
+      dataset: "combined_reservations",
+      dateField: "cindate",
+      defaultDatePreset: "last_30_days",
+      visibleColumns: [
+        "id",
+        "source",
+        "country",
+        "guest_name",
+        "roomtype",
+        "roomno",
+        "nights",
+        "total_guests",
+        "total_charges",
+        "net_paid",
+      ],
+      groupBy: "source",
+      sortBy: { field: "total_charges", desc: true },
+      quickFilterFields: ["source", "country", "roomtype"],
+      chart: { type: "pie", xField: "source", yField: "id", aggregation: "count" },
+      kpis: [
+        { id: "k1", label: "Total Revenue", field: "total_charges", aggregation: "sum", format: "currency" },
+        { id: "k2", label: "Total Guests", field: "total_guests", aggregation: "sum", format: "number" },
+        { id: "k3", label: "Source Channels", field: "source", aggregation: "distinct", format: "number" },
+        { id: "k4", label: "Countries", field: "country", aggregation: "distinct", format: "number" },
+      ],
+    }),
+    t({
+      id: "tpl-ig-country-overnights",
+      name: "Guests Overnights by Country of Origin",
+      description:
+        "Overnight stays, guest headcount, and revenue grouped by guest nationality/country.",
+      category: "Channels & Revenue",
+      dataset: "combined_reservations",
+      dateField: "cindate",
+      defaultDatePreset: "last_30_days",
+      visibleColumns: [
+        "country",
+        "id",
+        "guest_name",
+        "nights",
+        "total_guests",
+        "roomtype",
+        "room_charges",
+        "total_charges",
+        "net_paid",
+      ],
+      groupBy: "country",
+      sortBy: { field: "nights", desc: true },
+      quickFilterFields: ["country", "source", "roomtype"],
+      chart: { type: "bar", xField: "country", yField: "nights", aggregation: "sum" },
+      kpis: [
+        { id: "k1", label: "Total Room Nights", field: "nights", aggregation: "sum", format: "number" },
+        { id: "k2", label: "Total Guests", field: "total_guests", aggregation: "sum", format: "number" },
+        { id: "k3", label: "Countries", field: "country", aggregation: "distinct", format: "number" },
+        { id: "k4", label: "Total Charges", field: "total_charges", aggregation: "sum", format: "currency" },
+      ],
+    }),
+
+    // --- FRONT DESK & OCCUPANCY ---
+    t({
+      id: "tpl-ig-noshow-cancellations",
+      name: "No Show and Cancellations",
+      description:
+        "Cancelled, blocked, and no-show bookings (state codes 3, 4, 5) with room revenue, deposits paid, and remarks.",
+      category: "Front Desk & Occupancy",
+      dataset: "combined_reservations",
+      dateField: "cindate",
+      defaultDatePreset: "last_30_days",
+      visibleColumns: [
+        "id",
+        "state_label",
+        "guest_name",
+        "cindate",
+        "coutdate",
+        "nights",
+        "roomno",
+        "roomtype",
+        "source",
+        "est_room_total",
+        "total_charges",
+        "net_paid",
+        "balance",
+        "usernote",
+      ],
+      filters: [{ id: "f1", field: "state", operator: "in", value: "3, 4, 5" }],
+      sortBy: { field: "cindate", desc: true },
+      quickFilterFields: ["state_label", "source", "roomtype"],
+      chart: { type: "bar", xField: "source", yField: "est_room_total", aggregation: "sum" },
+      kpis: [
+        { id: "k1", label: "Cancel / No-Show", field: "id", aggregation: "count", format: "number" },
+        { id: "k2", label: "Lost Room Nights", field: "nights", aggregation: "sum", format: "number" },
+        { id: "k3", label: "Est. Room Value", field: "est_room_total", aggregation: "sum", format: "currency" },
+        { id: "k4", label: "Payments Kept", field: "net_paid", aggregation: "sum", format: "currency" },
+      ],
+    }),
+    t({
+      id: "tpl-ig-completed-stay",
+      name: "Completed Stay Report",
+      description:
+        "Finalized/checked-out stays filtered by Check-out date with stay summary, charges, and settlement.",
+      category: "Front Desk & Occupancy",
+      dataset: "combined_reservations",
+      dateField: "coutdate",
+      defaultDatePreset: "last_30_days",
+      visibleColumns: [
+        "id",
+        "state_label",
+        "guest_name",
+        "roomno",
+        "roomtype",
+        "cindate",
+        "coutdate",
+        "nights",
+        "source",
+        "total_charges",
+        "net_paid",
+        "balance",
+      ],
+      filters: [{ id: "f1", field: "state", operator: "equals", value: "2" }],
+      sortBy: { field: "coutdate", desc: true },
+      quickFilterFields: ["roomtype", "source", "balance_status"],
+      chart: { type: "bar", xField: "coutdate", yField: "total_charges", aggregation: "sum" },
+      kpis: [
+        { id: "k1", label: "Completed Stays", field: "id", aggregation: "count", format: "number" },
+        { id: "k2", label: "Total Nights", field: "nights", aggregation: "sum", format: "number" },
+        { id: "k3", label: "Total Charges", field: "total_charges", aggregation: "sum", format: "currency" },
+        { id: "k4", label: "Net Paid", field: "net_paid", aggregation: "sum", format: "currency" },
+      ],
+    }),
+    t({
+      id: "tpl-ig-date-res-status",
+      name: "Date Based Reservation Status",
+      description:
+        "Operational snapshot of arriving, staying, checked-out, and pending guests with room numbers, balances, and payment methods.",
+      category: "Front Desk & Occupancy",
+      dataset: "combined_reservations",
+      dateField: "cindate",
+      defaultDatePreset: "today",
+      visibleColumns: [
+        "id",
+        "state_label",
+        "guest_name",
+        "roomno",
+        "roomtype",
+        "cindate",
+        "coutdate",
+        "nights",
+        "total_guests",
+        "source",
+        "total_charges",
+        "balance",
+        "payment_methods",
+        "usernote",
+      ],
+      groupBy: "state_label",
+      sortBy: { field: "cindate", desc: true },
+      quickFilterFields: ["state_label", "roomtype", "source", "balance_status"],
+      chart: { type: "bar", xField: "state_label", yField: "id", aggregation: "count" },
+      kpis: [
+        { id: "k1", label: "Reservations", field: "id", aggregation: "count", format: "number" },
+        { id: "k2", label: "Total Guests", field: "total_guests", aggregation: "sum", format: "number" },
+        { id: "k3", label: "Total Charges", field: "total_charges", aggregation: "sum", format: "currency" },
+        { id: "k4", label: "Open Balance", field: "balance", aggregation: "sum", format: "currency" },
+      ],
+    }),
+    t({
+      id: "tpl-ig-forecast",
+      name: "Forecast (Occupancy & Expected Revenue)",
+      description:
+        "Daily occupancy and booked revenue forecast from live reservations (arrivals, departures, stayovers, guests, and expected room revenue).",
+      category: "Front Desk & Occupancy",
+      dataset: "combined_daily",
+      dateField: "date",
+      defaultDatePreset: "last_30_days",
+      visibleColumns: [
+        "date",
+        "occupied_rooms",
+        "arrivals",
+        "departures",
+        "stayovers",
+        "total_guests",
+        "expected_room_revenue",
+        "room_revenue",
+        "adr_estimate",
+        "total_charges",
+      ],
+      sortBy: { field: "date", desc: false },
+      chart: { type: "line", xField: "date", yField: "occupied_rooms", aggregation: "sum" },
+      kpis: [
+        { id: "k1", label: "Room Nights", field: "occupied_rooms", aggregation: "sum", format: "number" },
+        { id: "k2", label: "Expected Room Rev", field: "expected_room_revenue", aggregation: "sum", format: "currency" },
+        { id: "k3", label: "Avg Est. ADR", field: "adr_estimate", aggregation: "avg", format: "currency" },
+        { id: "k4", label: "Total Arrivals", field: "arrivals", aggregation: "sum", format: "number" },
+      ],
+    }),
+    t({
+      id: "tpl-ig-house-count",
+      name: "House Count",
+      description:
+        "Daily room occupancy and guest movement breakdown showing arrivals, departures, stayovers, adults, children, and blocked rooms.",
+      category: "Front Desk & Occupancy",
+      dataset: "combined_daily",
+      dateField: "date",
+      defaultDatePreset: "last_7_days",
+      visibleColumns: [
+        "date",
+        "occupied_rooms",
+        "arrivals",
+        "departures",
+        "stayovers",
+        "adults",
+        "children",
+        "total_guests",
+        "blocked_rooms",
+        "cancellations_noshows",
+      ],
+      sortBy: { field: "date", desc: true },
+      chart: { type: "bar", xField: "date", yField: "total_guests", aggregation: "sum" },
+      kpis: [
+        { id: "k1", label: "Occupied Room Nights", field: "occupied_rooms", aggregation: "sum", format: "number" },
+        { id: "k2", label: "Total Arrivals", field: "arrivals", aggregation: "sum", format: "number" },
+        { id: "k3", label: "Total Departures", field: "departures", aggregation: "sum", format: "number" },
+        { id: "k4", label: "Total Guest Nights", field: "total_guests", aggregation: "sum", format: "number" },
+      ],
+    }),
+    t({
+      id: "tpl-ig-net-sales",
+      name: "Net Sales =BETA=",
+      description:
+        "Daily booking performance, room nights, cancellations/no-shows, posted revenue, and net cash flow trends.",
+      category: "Front Desk & Occupancy",
+      dataset: "combined_daily",
+      dateField: "date",
+      defaultDatePreset: "last_30_days",
+      visibleColumns: [
+        "date",
+        "new_reservations",
+        "cancellations_noshows",
+        "occupied_rooms",
+        "room_revenue",
+        "pos_service_revenue",
+        "tax_revenue",
+        "addons_adjustments",
+        "total_charges",
+        "net_cash_flow",
+      ],
+      sortBy: { field: "date", desc: true },
+      chart: { type: "area", xField: "date", yField: "total_charges", aggregation: "sum" },
+      kpis: [
+        { id: "k1", label: "Bookings Created", field: "new_reservations", aggregation: "sum", format: "number" },
+        { id: "k2", label: "Room Nights", field: "occupied_rooms", aggregation: "sum", format: "number" },
+        { id: "k3", label: "Total Charges", field: "total_charges", aggregation: "sum", format: "currency" },
+        { id: "k4", label: "Cancel / No-Show", field: "cancellations_noshows", aggregation: "sum", format: "number" },
+      ],
+    }),
+    t({
+      id: "tpl-ig-tape-chart",
+      name: "Tape Chart (Room Schedule View)",
+      description:
+        "Room occupancy schedule grouped by room number showing dates, guest names, room types, and booking status.",
+      category: "Front Desk & Occupancy",
+      dataset: "reservationdetaileddb",
+      dateField: "cindate",
+      defaultDatePreset: "last_30_days",
+      visibleColumns: [
+        "roomno",
+        "roomtype",
+        "guest_name",
+        "state_label",
+        "cindate",
+        "coutdate",
+        "nights",
+        "avg_rate",
+        "balance",
+        "roomassigned",
+        "usernote",
+      ],
+      groupBy: "roomno",
+      sortBy: { field: "cindate", desc: true },
+      quickFilterFields: ["roomtype", "state_label", "roomno"],
+      chart: { type: "bar", xField: "roomtype", yField: "nights", aggregation: "sum" },
+      kpis: [
+        { id: "k1", label: "Rooms Booked", field: "roomno", aggregation: "distinct", format: "number" },
+        { id: "k2", label: "Reservations", field: "id", aggregation: "count", format: "number" },
+        { id: "k3", label: "Total Nights", field: "nights", aggregation: "sum", format: "number" },
+      ],
+    }),
+
+    // --- GUEST & HOUSEKEEPING ---
+    t({
+      id: "tpl-ig-rent-roll",
+      name: "Rent Roll Report",
+      description:
+        "Daily room charges and room taxes organized by room number with guest names and stay dates.",
+      category: "Guest & Housekeeping",
+      dataset: "combined_ledger",
+      dateField: "activity_date",
+      defaultDatePreset: "last_30_days",
+      visibleColumns: [
+        "roomno",
+        "roomtype",
+        "guest_name",
+        "cindate",
+        "coutdate",
+        "activity_date",
+        "product_name",
+        "tax",
+        "charge_amount",
+        "res_balance",
+      ],
+      filters: [
+        { id: "f1", field: "entry_type", operator: "equals", value: "Charge" },
+        {
+          id: "f2",
+          field: "charge_category",
+          operator: "in",
+          value: "Room Revenue, Tax & Service",
+        },
+      ],
+      groupBy: "roomno",
+      sortBy: { field: "activity_date", desc: true },
+      quickFilterFields: ["roomtype", "roomno", "charge_category"],
+      chart: { type: "bar", xField: "roomtype", yField: "charge_amount", aggregation: "sum" },
+      kpis: [
+        { id: "k1", label: "Room & Tax Total", field: "charge_amount", aggregation: "sum", format: "currency" },
+        { id: "k2", label: "Active Rooms", field: "roomno", aggregation: "distinct", format: "number" },
+        { id: "k3", label: "Postings", field: "entry_uid", aggregation: "count", format: "number" },
+      ],
+    }),
+    t({
+      id: "tpl-ig-guest-balance",
+      name: "Guest Balance Report",
+      description:
+        "Guest financial accounts showing total charges, payments collected, and open balances sorted by highest balance due.",
+      category: "Guest & Housekeeping",
+      dataset: "combined_reservations",
+      dateField: "cindate",
+      defaultDatePreset: "last_30_days",
+      visibleColumns: [
+        "id",
+        "guest_name",
+        "roomno",
+        "state_label",
+        "cindate",
+        "coutdate",
+        "total_charges",
+        "net_paid",
+        "balance",
+        "balance_status",
+        "phone",
+        "email",
+      ],
+      sortBy: { field: "balance", desc: true },
+      quickFilterFields: ["balance_status", "state_label", "source"],
+      chart: { type: "bar", xField: "balance_status", yField: "balance", aggregation: "sum" },
+      kpis: [
+        { id: "k1", label: "Outstanding Balance", field: "balance", aggregation: "sum", format: "currency" },
+        { id: "k2", label: "Total Charges", field: "total_charges", aggregation: "sum", format: "currency" },
+        { id: "k3", label: "Net Paid", field: "net_paid", aggregation: "sum", format: "currency" },
+        { id: "k4", label: "Accounts", field: "id", aggregation: "count", format: "number" },
+      ],
+    }),
+    t({
+      id: "tpl-ig-housekeeping",
+      name: "Housekeeping & Room Blocks Overview",
+      description:
+        "Room occupancy, checked-in guests, departures, and repair/blocked rooms from reservations (note: clean/dirty cleaning flags are not exposed by InnGenius DB API).",
+      category: "Guest & Housekeeping",
+      dataset: "combined_reservations",
+      dateField: "cindate",
+      defaultDatePreset: "today",
+      visibleColumns: [
+        "roomno",
+        "roomtype",
+        "state_label",
+        "guest_name",
+        "cindate",
+        "coutdate",
+        "nights",
+        "total_guests",
+        "roomassigned",
+        "usernote",
+      ],
+      sortBy: { field: "roomno", desc: false },
+      quickFilterFields: ["state_label", "roomtype"],
+      chart: { type: "bar", xField: "state_label", yField: "id", aggregation: "count" },
+      kpis: [
+        { id: "k1", label: "Rooms Listed", field: "roomno", aggregation: "distinct", format: "number" },
+        { id: "k2", label: "Guests In Rooms", field: "total_guests", aggregation: "sum", format: "number" },
+        { id: "k3", label: "Entries", field: "id", aggregation: "count", format: "number" },
+      ],
+    }),
+    t({
+      id: "tpl-ig-housekeeping-service",
+      name: "Housekeeping Service Report (Turnover)",
+      description:
+        "In-house stayovers and check-out rooms (states 1 & 2) with room numbers, guest counts, and special notes.",
+      category: "Guest & Housekeeping",
+      dataset: "combined_reservations",
+      dateField: "coutdate",
+      defaultDatePreset: "today",
+      visibleColumns: [
+        "roomno",
+        "roomtype",
+        "state_label",
+        "guest_name",
+        "cindate",
+        "coutdate",
+        "nights",
+        "nadult",
+        "nchild",
+        "usernote",
+      ],
+      filters: [{ id: "f1", field: "state", operator: "in", value: "1, 2" }],
+      sortBy: { field: "roomno", desc: false },
+      quickFilterFields: ["state_label", "roomtype"],
+      chart: { type: "bar", xField: "roomtype", yField: "id", aggregation: "count" },
+      kpis: [
+        { id: "k1", label: "Service Rooms", field: "id", aggregation: "count", format: "number" },
+        { id: "k2", label: "Total Guests", field: "total_guests", aggregation: "sum", format: "number" },
+        { id: "k3", label: "Room Types", field: "roomtype", aggregation: "distinct", format: "number" },
+      ],
+    }),
+    t({
+      id: "tpl-ig-guest-contact",
+      name: "Guest Contact Report",
+      description:
+        "Guest directory with full names, phone numbers, email addresses, countries, birthdays, and stay dates for CRM follow-up.",
+      category: "Guest & Housekeeping",
+      dataset: "reservationdetaileddb",
+      dateField: "cindate",
+      defaultDatePreset: "last_30_days",
+      visibleColumns: [
+        "id",
+        "guest_name",
+        "phone",
+        "email",
+        "country",
+        "gender",
+        "dateofbirth",
+        "roomno",
+        "cindate",
+        "coutdate",
+        "source",
+      ],
+      sortBy: { field: "cindate", desc: true },
+      quickFilterFields: ["country", "source", "gender"],
+      chart: { type: "bar", xField: "country", yField: "id", aggregation: "count" },
+      kpis: [
+        { id: "k1", label: "Guest Records", field: "id", aggregation: "count", format: "number" },
+        { id: "k2", label: "Unique Phones", field: "phone", aggregation: "distinct", format: "number" },
+        { id: "k3", label: "Unique Emails", field: "email", aggregation: "distinct", format: "number" },
+        { id: "k4", label: "Countries", field: "country", aggregation: "distinct", format: "number" },
+      ],
+    }),
+    t({
+      id: "tpl-ig-guest-wifi",
+      name: "Guest List For Wifi",
+      description:
+        "Currently checked-in guests (state 1) with room numbers, names, phone/email, and stay dates for WiFi portal registration.",
+      category: "Guest & Housekeeping",
+      dataset: "reservationdetaileddb",
+      dateField: "cindate",
+      defaultDatePreset: "last_7_days",
+      visibleColumns: [
+        "roomno",
+        "guest_name",
+        "cindate",
+        "coutdate",
+        "phone",
+        "email",
+        "dateofbirth",
+        "country",
+        "state_label",
+      ],
+      filters: [{ id: "f1", field: "state", operator: "equals", value: "1" }],
+      sortBy: { field: "roomno", desc: false },
+      quickFilterFields: ["roomtype", "country"],
+      chart: { type: "bar", xField: "roomtype", yField: "id", aggregation: "count" },
+      kpis: [
+        { id: "k1", label: "Checked-In Stays", field: "id", aggregation: "count", format: "number" },
+        { id: "k2", label: "Active Rooms", field: "roomno", aggregation: "distinct", format: "number" },
+        { id: "k3", label: "Total Guests", field: "total_guests", aggregation: "sum", format: "number" },
+      ],
+    }),
+
+    // --- CASHIER & CARDS ---
+    t({
+      id: "tpl-ig-cashier-report",
+      name: "Cashier Report",
+      description:
+        "All payments received organized by payment method to reconcile shift cash drawers and bank settlements.",
+      category: "Cashier & Cards",
+      dataset: "paymentsdb",
+      dateField: "date_day",
+      defaultDatePreset: "today",
+      visibleColumns: [
+        "date",
+        "paytype",
+        "paymenttype",
+        "guestname",
+        "room",
+        "collect",
+        "deposit",
+        "withdraw",
+        "net_amount",
+        "shift_id",
+        "staff_user",
+      ],
+      groupBy: "paytype",
+      sortBy: { field: "date", desc: true },
+      quickFilterFields: ["paytype", "paymenttype", "staff_user"],
+      chart: { type: "bar", xField: "paytype", yField: "net_amount", aggregation: "sum" },
+      kpis: [
+        { id: "k1", label: "Collected", field: "collect", aggregation: "sum", format: "currency" },
+        { id: "k2", label: "Deposits", field: "deposit", aggregation: "sum", format: "currency" },
+        { id: "k3", label: "Withdrawals", field: "withdraw", aggregation: "sum", format: "currency" },
+        { id: "k4", label: "Net Drawer", field: "net_amount", aggregation: "sum", format: "currency" },
+      ],
+    }),
+    t({
+      id: "tpl-ig-cashier-detail",
+      name: "Cashier Report Detail",
+      description:
+        "Detailed payment transactions grouped by payment method showing guest, room, shift, clerk, and notes.",
+      category: "Cashier & Cards",
+      dataset: "combined_ledger",
+      dateField: "activity_date",
+      defaultDatePreset: "last_7_days",
+      visibleColumns: [
+        "activity_timestamp",
+        "shiftname",
+        "paytype",
+        "paymenttype",
+        "guest_name",
+        "roomno",
+        "collect",
+        "deposit",
+        "withdraw",
+        "net_cash_flow",
+        "staff_user",
+        "description",
+      ],
+      filters: [{ id: "f1", field: "entry_type", operator: "equals", value: "Payment" }],
+      groupBy: "paytype",
+      sortBy: { field: "activity_timestamp", desc: true },
+      quickFilterFields: ["paytype", "shiftname", "staff_user", "paymenttype"],
+      chart: { type: "bar", xField: "paytype", yField: "net_cash_flow", aggregation: "sum" },
+      kpis: [
+        { id: "k1", label: "Net Cash Flow", field: "net_cash_flow", aggregation: "sum", format: "currency" },
+        { id: "k2", label: "Collected", field: "collect", aggregation: "sum", format: "currency" },
+        { id: "k3", label: "Transactions", field: "entry_uid", aggregation: "count", format: "number" },
+        { id: "k4", label: "Operators", field: "staff_user", aggregation: "distinct", format: "number" },
+      ],
+    }),
+    t({
+      id: "tpl-ig-cashier-by-type",
+      name: "Cashier Report Revenue by Type",
+      description:
+        "Collections summary grouped by payment method (Cash, ABA, Credit Card, Direct Bill) and payment category.",
+      category: "Cashier & Cards",
+      dataset: "paymentsdb",
+      dateField: "date_day",
+      defaultDatePreset: "last_30_days",
+      visibleColumns: [
+        "date_day",
+        "paytype",
+        "paymenttype",
+        "collect",
+        "deposit",
+        "withdraw",
+        "net_amount",
+        "staff_user",
+      ],
+      groupBy: "paytype",
+      sortBy: { field: "date_day", desc: true },
+      quickFilterFields: ["paytype", "paymenttype", "staff_user"],
+      chart: { type: "pie", xField: "paytype", yField: "net_amount", aggregation: "sum" },
+      kpis: [
+        { id: "k1", label: "Total Collected", field: "collect", aggregation: "sum", format: "currency" },
+        { id: "k2", label: "Net Revenue", field: "net_amount", aggregation: "sum", format: "currency" },
+        { id: "k3", label: "Payment Methods", field: "paytype", aggregation: "distinct", format: "number" },
+        { id: "k4", label: "Transactions", field: "id", aggregation: "count", format: "number" },
+      ],
+    }),
+    t({
+      id: "tpl-ig-monthly-cc",
+      name: "Monthly Credit Card Report",
+      description:
+        "Monthly credit card transactions and totals grouped by card type/method with shift and guest references.",
+      category: "Cashier & Cards",
+      dataset: "combined_ledger",
+      dateField: "activity_date",
+      defaultDatePreset: "this_month",
+      visibleColumns: [
+        "activity_date",
+        "shiftname",
+        "paytype",
+        "creditcard",
+        "paymenttype",
+        "guest_name",
+        "roomno",
+        "collect",
+        "deposit",
+        "net_cash_flow",
+        "staff_user",
+      ],
+      filters: [
+        { id: "f1", field: "entry_type", operator: "equals", value: "Payment" },
+        { id: "f2", field: "is_credit_card", operator: "equals", value: "true" },
+      ],
+      groupBy: "creditcard",
+      sortBy: { field: "activity_date", desc: true },
+      quickFilterFields: ["creditcard", "paytype", "shiftname"],
+      chart: { type: "bar", xField: "activity_date", yField: "net_cash_flow", aggregation: "sum" },
+      kpis: [
+        { id: "k1", label: "Card Net Total", field: "net_cash_flow", aggregation: "sum", format: "currency" },
+        { id: "k2", label: "Card Collections", field: "collect", aggregation: "sum", format: "currency" },
+        { id: "k3", label: "Card Transactions", field: "entry_uid", aggregation: "count", format: "number" },
+      ],
+    }),
+    t({
+      id: "tpl-ig-daily-cc",
+      name: "Daily Credit Card Collection Report",
+      description:
+        "Daily credit card payments collected across rooms, parties, and POS transactions grouped by work shift.",
+      category: "Cashier & Cards",
+      dataset: "combined_ledger",
+      dateField: "activity_date",
+      defaultDatePreset: "today",
+      visibleColumns: [
+        "activity_timestamp",
+        "shiftname",
+        "paytype",
+        "creditcard",
+        "paymenttype",
+        "guest_name",
+        "roomno",
+        "collect",
+        "net_cash_flow",
+        "staff_user",
+      ],
+      filters: [
+        { id: "f1", field: "entry_type", operator: "equals", value: "Payment" },
+        { id: "f2", field: "is_credit_card", operator: "equals", value: "true" },
+      ],
+      groupBy: "shiftname",
+      sortBy: { field: "activity_timestamp", desc: true },
+      quickFilterFields: ["shiftname", "creditcard", "paymenttype"],
+      chart: { type: "bar", xField: "shiftname", yField: "net_cash_flow", aggregation: "sum" },
+      kpis: [
+        { id: "k1", label: "Daily Card Total", field: "net_cash_flow", aggregation: "sum", format: "currency" },
+        { id: "k2", label: "Card Receipts", field: "entry_uid", aggregation: "count", format: "number" },
+      ],
+    }),
+
+    // --- ACCOUNTING & AUDIT ---
+    t({
+      id: "tpl-ig-night-audit",
+      name: "Night Audit",
+      description:
+        "Daily operational and financial audit summarizing guest movements, room/POS/tax revenue, and payment collections.",
+      category: "Accounting & Audit",
+      dataset: "combined_daily",
+      dateField: "date",
+      defaultDatePreset: "today",
+      visibleColumns: [
+        "date",
+        "arrivals",
+        "departures",
+        "stayovers",
+        "occupied_rooms",
+        "total_guests",
+        "room_revenue",
+        "pos_service_revenue",
+        "tax_revenue",
+        "total_charges",
+        "cash_collected",
+        "card_collected",
+        "other_collected",
+        "net_cash_flow",
+      ],
+      sortBy: { field: "date", desc: true },
+      chart: { type: "bar", xField: "date", yField: "total_charges", aggregation: "sum" },
+      kpis: [
+        { id: "k1", label: "Room Revenue", field: "room_revenue", aggregation: "sum", format: "currency" },
+        { id: "k2", label: "POS Revenue", field: "pos_service_revenue", aggregation: "sum", format: "currency" },
+        { id: "k3", label: "Total Charges", field: "total_charges", aggregation: "sum", format: "currency" },
+        { id: "k4", label: "Net Cash Flow", field: "net_cash_flow", aggregation: "sum", format: "currency" },
+      ],
+    }),
+    t({
+      id: "tpl-ig-night-audit-archive",
+      name: "Night Audit Archive",
+      description:
+        "Historical daily financial summary of room revenue, services, taxes, adjustments, deposits, and payment settlements.",
+      category: "Accounting & Audit",
+      dataset: "combined_daily",
+      dateField: "date",
+      defaultDatePreset: "last_7_days",
+      visibleColumns: [
+        "date",
+        "room_revenue",
+        "pos_service_revenue",
+        "tax_revenue",
+        "addons_adjustments",
+        "total_charges",
+        "cash_collected",
+        "card_collected",
+        "other_collected",
+        "deposits_collected",
+        "withdrawals",
+        "net_cash_flow",
+      ],
+      sortBy: { field: "date", desc: true },
+      chart: { type: "bar", xField: "date", yField: "net_cash_flow", aggregation: "sum" },
+      kpis: [
+        { id: "k1", label: "Total Charges", field: "total_charges", aggregation: "sum", format: "currency" },
+        { id: "k2", label: "Tax & Service", field: "tax_revenue", aggregation: "sum", format: "currency" },
+        { id: "k3", label: "Net Cash Flow", field: "net_cash_flow", aggregation: "sum", format: "currency" },
+        { id: "k4", label: "Audit Days", field: "date", aggregation: "count", format: "number" },
+      ],
+    }),
+    t({
+      id: "tpl-ig-managers-report",
+      name: "Managers Report",
+      description:
+        "Executive hotel performance report combining room occupancy, estimated ADR, departmental revenue, and payment collections.",
+      category: "Accounting & Audit",
+      dataset: "combined_daily",
+      dateField: "date",
+      defaultDatePreset: "this_month",
+      visibleColumns: [
+        "date",
+        "occupied_rooms",
+        "arrivals",
+        "departures",
+        "total_guests",
+        "adr_estimate",
+        "room_revenue",
+        "pos_service_revenue",
+        "tax_revenue",
+        "total_charges",
+        "net_cash_flow",
+      ],
+      sortBy: { field: "date", desc: true },
+      chart: { type: "area", xField: "date", yField: "room_revenue", aggregation: "sum" },
+      kpis: [
+        { id: "k1", label: "Total Revenue", field: "total_charges", aggregation: "sum", format: "currency" },
+        { id: "k2", label: "Avg Est. ADR", field: "adr_estimate", aggregation: "avg", format: "currency" },
+        { id: "k3", label: "Room Nights", field: "occupied_rooms", aggregation: "sum", format: "number" },
+        { id: "k4", label: "Net Collected", field: "net_cash_flow", aggregation: "sum", format: "currency" },
+      ],
+    }),
+    t({
+      id: "tpl-ig-trial-balance",
+      name: "Trial Balance",
+      description:
+        "Daily financial trial balance comparing posted Room, POS, Tax, and Add-on charges against Cash/Card/Bank receipts and variance.",
+      category: "Accounting & Audit",
+      dataset: "combined_daily",
+      dateField: "date",
+      defaultDatePreset: "last_30_days",
+      visibleColumns: [
+        "date",
+        "room_revenue",
+        "pos_service_revenue",
+        "tax_revenue",
+        "addons_adjustments",
+        "total_charges",
+        "total_collected",
+        "deposits_collected",
+        "withdrawals",
+        "net_cash_flow",
+        "charges_vs_cash_variance",
+      ],
+      sortBy: { field: "date", desc: true },
+      chart: { type: "bar", xField: "date", yField: "total_charges", aggregation: "sum" },
+      kpis: [
+        { id: "k1", label: "Total Charges (Dr)", field: "total_charges", aggregation: "sum", format: "currency" },
+        { id: "k2", label: "Net Payments (Cr)", field: "net_cash_flow", aggregation: "sum", format: "currency" },
+        { id: "k3", label: "Tax Collected", field: "tax_revenue", aggregation: "sum", format: "currency" },
+        { id: "k4", label: "Charges - Cash Diff", field: "charges_vs_cash_variance", aggregation: "sum", format: "currency" },
+      ],
+    }),
+    t({
+      id: "tpl-ig-invoice-details",
+      name: "Invoice Details Report",
+      description:
+        "Complete itemized charges and payments linked across reservations, parties, and POS folios for guest billing reconciliation.",
+      category: "Accounting & Audit",
+      dataset: "combined_ledger",
+      dateField: "activity_date",
+      defaultDatePreset: "last_30_days",
+      visibleColumns: [
+        "activity_date",
+        "entry_type",
+        "reservation_id",
+        "party_id",
+        "folio_id",
+        "guest_name",
+        "roomno",
+        "whopays",
+        "product_name",
+        "tax",
+        "charge_amount",
+        "collect",
+        "deposit",
+        "res_balance",
+        "staff_user",
+      ],
+      sortBy: { field: "activity_date", desc: true },
+      quickFilterFields: ["entry_type", "whopays", "charge_category", "paytype"],
+      chart: { type: "bar", xField: "charge_category", yField: "charge_amount", aggregation: "sum" },
+      kpis: [
+        { id: "k1", label: "Total Billed", field: "charge_amount", aggregation: "sum", format: "currency" },
+        { id: "k2", label: "Total Collected", field: "collect", aggregation: "sum", format: "currency" },
+        { id: "k3", label: "Deposits", field: "deposit", aggregation: "sum", format: "currency" },
+        { id: "k4", label: "Line Items", field: "entry_uid", aggregation: "count", format: "number" },
+      ],
+    }),
+    t({
+      id: "tpl-ig-accounting-journal",
+      name: "Accounting Journal",
+      description:
+        "Chronological audit trail of every financial charge, collection, deposit, refund, account code, and shift movement.",
+      category: "Accounting & Audit",
+      dataset: "combined_ledger",
+      dateField: "activity_date",
+      defaultDatePreset: "last_7_days",
+      visibleColumns: [
+        "activity_timestamp",
+        "entry_uid",
+        "entry_type",
+        "shiftname",
+        "reservation_id",
+        "party_id",
+        "folio_id",
+        "guest_name",
+        "roomno",
+        "account_code",
+        "product_name",
+        "paymenttype",
+        "paytype",
+        "charge_amount",
+        "collect",
+        "deposit",
+        "withdraw",
+        "net_cash_flow",
+        "staff_user",
+      ],
+      sortBy: { field: "activity_timestamp", desc: true },
+      quickFilterFields: ["entry_type", "shiftname", "account_code", "staff_user"],
+      chart: { type: "bar", xField: "activity_date", yField: "net_cash_flow", aggregation: "sum" },
+      kpis: [
+        { id: "k1", label: "Journal Charges", field: "charge_amount", aggregation: "sum", format: "currency" },
+        { id: "k2", label: "Net Cash Flow", field: "net_cash_flow", aggregation: "sum", format: "currency" },
+        { id: "k3", label: "Audit Entries", field: "entry_uid", aggregation: "count", format: "number" },
+      ],
+    }),
+
+    // --- CITY LEDGER & BALANCES ---
+    t({
+      id: "tpl-ig-closeout-balance",
+      name: "Close Out with Balance",
+      description:
+        "Reservations with unpaid balances (defaulting to checked-out / closed stays, filterable by state code) for collections follow-up.",
+      category: "City Ledger & Balances",
+      dataset: "combined_reservations",
+      dateField: "coutdate",
+      defaultDatePreset: "last_30_days",
+      visibleColumns: [
+        "id",
+        "state_label",
+        "guest_name",
+        "roomno",
+        "cindate",
+        "coutdate",
+        "party",
+        "total_charges",
+        "net_paid",
+        "balance",
+        "phone",
+        "email",
+      ],
+      filters: [{ id: "f1", field: "has_balance", operator: "equals", value: "true" }],
+      sortBy: { field: "balance", desc: true },
+      quickFilterFields: ["state_label", "party", "source"],
+      chart: { type: "bar", xField: "state_label", yField: "balance", aggregation: "sum" },
+      kpis: [
+        { id: "k1", label: "Unpaid Balance", field: "balance", aggregation: "sum", format: "currency" },
+        { id: "k2", label: "Open Accounts", field: "id", aggregation: "count", format: "number" },
+        { id: "k3", label: "Total Billed", field: "total_charges", aggregation: "sum", format: "currency" },
+      ],
+    }),
+    t({
+      id: "tpl-ig-deposits-report",
+      name: "Deposits Report",
+      description:
+        "Guest reservations showing advance deposits, payments collected, total charges, and remaining balances.",
+      category: "City Ledger & Balances",
+      dataset: "combined_reservations",
+      dateField: "cindate",
+      defaultDatePreset: "last_30_days",
+      visibleColumns: [
+        "id",
+        "guest_name",
+        "state_label",
+        "cindate",
+        "coutdate",
+        "roomno",
+        "total_deposits",
+        "total_collected",
+        "net_paid",
+        "total_charges",
+        "balance",
+        "payment_methods",
+      ],
+      filters: [{ id: "f1", field: "has_deposit", operator: "equals", value: "true" }],
+      sortBy: { field: "total_deposits", desc: true },
+      quickFilterFields: ["state_label", "balance_status", "source"],
+      chart: { type: "bar", xField: "source", yField: "net_paid", aggregation: "sum" },
+      kpis: [
+        { id: "k1", label: "Total Deposits", field: "total_deposits", aggregation: "sum", format: "currency" },
+        { id: "k2", label: "Net Paid", field: "net_paid", aggregation: "sum", format: "currency" },
+        { id: "k3", label: "Remaining Balance", field: "balance", aggregation: "sum", format: "currency" },
+        { id: "k4", label: "Paid Reservations", field: "id", aggregation: "count", format: "number" },
+      ],
+    }),
+    t({
+      id: "tpl-ig-deposit-new",
+      name: "Deposit Report (New)",
+      description:
+        "All deposit transactions including receipts, returns, and deposits converted to final payments.",
+      category: "City Ledger & Balances",
+      dataset: "combined_ledger",
+      dateField: "activity_date",
+      defaultDatePreset: "last_30_days",
+      visibleColumns: [
+        "activity_date",
+        "activity_timestamp",
+        "shiftname",
+        "guest_name",
+        "roomno",
+        "paymenttype",
+        "paytype",
+        "deposit",
+        "collect",
+        "withdraw",
+        "net_cash_flow",
+        "description",
+        "staff_user",
+      ],
+      filters: [
+        { id: "f1", field: "entry_type", operator: "equals", value: "Payment" },
+        { id: "f2", field: "is_deposit_tx", operator: "equals", value: "true" },
+      ],
+      sortBy: { field: "activity_timestamp", desc: true },
+      quickFilterFields: ["paytype", "shiftname", "staff_user"],
+      chart: { type: "bar", xField: "paytype", yField: "deposit", aggregation: "sum" },
+      kpis: [
+        { id: "k1", label: "Deposits Held", field: "deposit", aggregation: "sum", format: "currency" },
+        { id: "k2", label: "Net Deposit Cash", field: "net_cash_flow", aggregation: "sum", format: "currency" },
+        { id: "k3", label: "Deposit Txs", field: "entry_uid", aggregation: "count", format: "number" },
+      ],
+    }),
+    t({
+      id: "tpl-ig-payment-report",
+      name: "Payment Report",
+      description:
+        "Reservation and group payment status showing deposits, collections, total charges, and Paid vs Balance Due state.",
+      category: "City Ledger & Balances",
+      dataset: "combined_reservations",
+      dateField: "cindate",
+      defaultDatePreset: "last_30_days",
+      visibleColumns: [
+        "id",
+        "guest_name",
+        "party",
+        "state_label",
+        "cindate",
+        "coutdate",
+        "total_deposits",
+        "total_collected",
+        "net_paid",
+        "total_charges",
+        "balance",
+        "balance_status",
+        "payment_methods",
+      ],
+      groupBy: "balance_status",
+      sortBy: { field: "cindate", desc: true },
+      quickFilterFields: ["balance_status", "party", "state_label"],
+      chart: { type: "pie", xField: "balance_status", yField: "total_charges", aggregation: "sum" },
+      kpis: [
+        { id: "k1", label: "Net Paid", field: "net_paid", aggregation: "sum", format: "currency" },
+        { id: "k2", label: "Total Charges", field: "total_charges", aggregation: "sum", format: "currency" },
+        { id: "k3", label: "Balance Due", field: "balance", aggregation: "sum", format: "currency" },
+        { id: "k4", label: "Accounts", field: "id", aggregation: "count", format: "number" },
+      ],
+    }),
+    t({
+      id: "tpl-ig-city-ledger",
+      name: "City Ledger",
+      description:
+        "Corporate, agency, and party accounts (party = true) tracking charges billed, payments settled, and open receivables.",
+      category: "City Ledger & Balances",
+      dataset: "combined_reservations",
+      dateField: "cindate",
+      defaultDatePreset: "last_30_days",
+      visibleColumns: [
+        "id",
+        "guest_name",
+        "source",
+        "state_label",
+        "cindate",
+        "coutdate",
+        "room_charges",
+        "tax_charges",
+        "other_charges",
+        "total_charges",
+        "net_paid",
+        "balance",
+        "balance_status",
+      ],
+      filters: [{ id: "f1", field: "party", operator: "equals", value: "true" }],
+      groupBy: "source",
+      sortBy: { field: "balance", desc: true },
+      quickFilterFields: ["source", "balance_status", "state_label"],
+      chart: { type: "bar", xField: "source", yField: "balance", aggregation: "sum" },
+      kpis: [
+        { id: "k1", label: "City Ledger Charges", field: "total_charges", aggregation: "sum", format: "currency" },
+        { id: "k2", label: "Payments Settled", field: "net_paid", aggregation: "sum", format: "currency" },
+        { id: "k3", label: "Open AR Balance", field: "balance", aggregation: "sum", format: "currency" },
+        { id: "k4", label: "Party Accounts", field: "id", aggregation: "count", format: "number" },
+      ],
+    }),
+    t({
+      id: "tpl-ig-city-ledger-detail",
+      name: "City Ledger Detailed",
+      description:
+        "Itemized charges, Direct Bill receipts, and Party Payments linked to corporate and group accounts.",
+      category: "City Ledger & Balances",
+      dataset: "combined_ledger",
+      dateField: "activity_date",
+      defaultDatePreset: "last_30_days",
+      visibleColumns: [
+        "activity_date",
+        "entry_type",
+        "party_id",
+        "reservation_id",
+        "guest_name",
+        "source",
+        "whopays",
+        "paytype",
+        "product_name",
+        "charge_amount",
+        "collect",
+        "net_cash_flow",
+        "res_balance",
+        "description",
+      ],
+      filters: [
+        { id: "f1", field: "account_scope", operator: "equals", value: "City Ledger / Party" },
+      ],
+      sortBy: { field: "activity_date", desc: true },
+      quickFilterFields: ["entry_type", "source", "paytype"],
+      chart: { type: "bar", xField: "source", yField: "charge_amount", aggregation: "sum" },
+      kpis: [
+        { id: "k1", label: "City Ledger Charges", field: "charge_amount", aggregation: "sum", format: "currency" },
+        { id: "k2", label: "Party / Direct Paid", field: "net_cash_flow", aggregation: "sum", format: "currency" },
+        { id: "k3", label: "Transactions", field: "entry_uid", aggregation: "count", format: "number" },
+      ],
+    }),
+  ];
+}

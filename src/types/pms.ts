@@ -8,7 +8,8 @@ export type RawDatasetKey =
 export type CombinedDatasetKey =
   | "combined_ledger"
   | "combined_reservations"
-  | "combined_shifts";
+  | "combined_shifts"
+  | "combined_daily";
 
 export type DatasetKey = RawDatasetKey | CombinedDatasetKey;
 

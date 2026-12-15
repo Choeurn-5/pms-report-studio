@@ -107,6 +107,7 @@ const FACET_FIELDS: Record<DatasetKey, string[]> = {
   combined_ledger: ["entry_type", "shiftname", "paytype", "source", "roomtype"],
   combined_reservations: ["source", "roomtype", "country", "payment_methods"],
   combined_shifts: ["shiftname", "staff_user"],
+  combined_daily: [],
   paymentsdb: ["paytype", "paymenttype", "staff_user"],
   reservationdetaileddb: ["source", "roomtype", "country"],
   FullProductList: ["category_name", "pos_point_name"],
@@ -400,7 +401,7 @@ export function ReportWorkspace({
   }, [exportMenuOpen]);
 
   // Fetch live PMS data whenever property, dataset, date range, or maxPages changes
-  const runQuery = useCallback(async () => {
+  const runQuery = useCallback(async (forceRefresh = false) => {
     if (!selectedProperty) return;
     await Promise.resolve();
     setQueryLoading(true);
@@ -417,6 +418,7 @@ export function ReportWorkspace({
           endDate: endDate || undefined,
           dateField,
           maxPages,
+          forceRefresh,
         }),
       });
       const data = await res.json();
@@ -743,6 +745,39 @@ export function ReportWorkspace({
     );
   }, [templates, selectedProperty]);
 
+  const groupedTemplates = useMemo(() => {
+    const order = [
+      "Combined",
+      "Sales & POS",
+      "Channels & Revenue",
+      "Front Desk & Occupancy",
+      "Guest & Housekeeping",
+      "Cashier & Cards",
+      "Accounting & Audit",
+      "City Ledger & Balances",
+      "Finance",
+      "Reservations",
+      "POS & Charges",
+      "Operations",
+      "Custom",
+    ];
+    const map = new Map<string, ReportTemplate[]>();
+    for (const tpl of propertyTemplates) {
+      const cat = tpl.category || "Custom";
+      const list = map.get(cat) ?? [];
+      list.push(tpl);
+      map.set(cat, list);
+    }
+    return Array.from(map.entries()).sort((a, b) => {
+      const ia = order.indexOf(a[0]);
+      const ib = order.indexOf(b[0]);
+      if (ia === -1 && ib === -1) return a[0].localeCompare(b[0]);
+      if (ia === -1) return 1;
+      if (ib === -1) return -1;
+      return ia - ib;
+    });
+  }, [propertyTemplates]);
+
   const activeFacetEntries = useMemo(
     () => Object.entries(facetValues).filter(([, val]) => Boolean(val)),
     [facetValues]
@@ -974,7 +1009,7 @@ export function ReportWorkspace({
 
                     <button
                       type="button"
-                      onClick={runQuery}
+                      onClick={() => void runQuery(true)}
                       disabled={queryLoading}
                       aria-label="Refresh live PMS data"
                       className="sm:order-4 justify-center h-9 px-2.5 sm:px-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
@@ -988,7 +1023,7 @@ export function ReportWorkspace({
                 ) : (
                   <button
                     type="button"
-                    onClick={runQuery}
+                    onClick={() => void runQuery(true)}
                     disabled={queryLoading}
                     aria-label="Refresh live PMS data"
                     className="sm:order-4 justify-center h-10 sm:h-9 px-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
@@ -1014,14 +1049,17 @@ export function ReportWorkspace({
                     const tpl = propertyTemplates.find((t) => t.id === e.target.value);
                     if (tpl) applyTemplateToWorkspace(tpl, selectedProperty?.timezone);
                   }}
-                  className="flex-1 sm:flex-none min-w-0 h-9 sm:h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium sm:max-w-[260px]"
+                  className="flex-1 sm:flex-none min-w-0 h-9 sm:h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium sm:max-w-[290px]"
                 >
                   {!selectedTemplateId && <option value="">Custom Ad-Hoc View</option>}
-                  {propertyTemplates.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.category ? `[${t.category}] ` : ""}
-                      {t.name}
-                    </option>
+                  {groupedTemplates.map(([cat, list]) => (
+                    <optgroup key={cat} label={`${cat} (${list.length})`}>
+                      {list.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                        </option>
+                      ))}
+                    </optgroup>
                   ))}
                 </select>
               </div>
@@ -1212,7 +1250,7 @@ export function ReportWorkspace({
               <span>{queryError}</span>
               <button
                 type="button"
-                onClick={runQuery}
+                onClick={() => void runQuery(true)}
                 className="underline font-semibold cursor-pointer"
               >
                 Retry
