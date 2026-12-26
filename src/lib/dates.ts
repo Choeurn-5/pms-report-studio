@@ -172,3 +172,40 @@ export function formatReadableDateTime(value: string | null | undefined): string
   if (!match) return extractYmd(value) ?? String(value);
   return `${match[1]} ${match[2]}`;
 }
+
+/**
+ * Converts a UTC ISO timestamp from InnGenius (e.g. chargesdb.datecreated
+ * "2026-12-26T09:32:45.000") into HH:MM:SS in the hotel's local time zone
+ * (defaulting to Asia/Phnom_Penh, UTC+7), independent of server location.
+ */
+export function utcIsoToLocalHms(
+  timestamp: string | null | undefined,
+  timeZone = "Asia/Phnom_Penh"
+): string {
+  if (!timestamp) return "";
+  const trimmed = timestamp.trim();
+  const match =
+    /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2}(?:\.\d+)?)(Z|[+-]\d{2}:?\d{2})?$/i.exec(
+      trimmed
+    );
+  if (!match) return "";
+  const isoUtc = `${match[1]}T${match[2]}${match[3] || "Z"}`;
+  const date = new Date(isoUtc);
+  if (Number.isNaN(date.getTime())) return "";
+  try {
+    const formatter = new Intl.DateTimeFormat("en-GB", {
+      timeZone: timeZone || "Asia/Phnom_Penh",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+    });
+    const parts = formatter.formatToParts(date);
+    const hh = parts.find((p) => p.type === "hour")?.value ?? "00";
+    const mm = parts.find((p) => p.type === "minute")?.value ?? "00";
+    const ss = parts.find((p) => p.type === "second")?.value ?? "00";
+    return `${hh}:${mm}:${ss}`;
+  } catch {
+    return match[2].slice(0, 8);
+  }
+}

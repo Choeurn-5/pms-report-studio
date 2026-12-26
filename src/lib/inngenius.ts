@@ -1,10 +1,12 @@
 import { decryptSecret } from "@/lib/crypto";
 import {
   applyPropertyTextOverrides,
+  buildBreakfastBreakdownRows,
   buildCombinedDailyRows,
   buildCombinedLedgerRows,
   buildCombinedReservationRows,
   buildCombinedShiftRows,
+  buildNightAuditRows,
   buildPosCheckRows,
   DATASET_DEFINITIONS,
   isCombinedDataset,
@@ -21,8 +23,8 @@ import type {
 
 const DEFAULT_BASE_URL = "https://app.inngeniuspms.com/hoteldesk/db.jsp";
 const PAGE_SIZE = 200;
-const CATALOG_TTL_MS = 10 * 60 * 1000;
-const DEFAULT_PAGE_TTL_MS = 90 * 1000;
+const CATALOG_TTL_MS = 5 * 60 * 1000;
+const DEFAULT_PAGE_TTL_MS = 15 * 1000;
 const MAX_CACHE_ENTRIES = 400;
 
 interface CachedPageEntry {
@@ -34,7 +36,11 @@ const pageCache = new Map<string, CachedPageEntry>();
 const inFlightPages = new Map<string, Promise<Record<string, unknown>[]>>();
 
 function getPageTtlMs(meta: RawDatasetKey): number {
-  return meta === "FullProductList" ? CATALOG_TTL_MS : DEFAULT_PAGE_TTL_MS;
+  if (meta === "FullProductList") return CATALOG_TTL_MS;
+  if (meta === "reservationdetaileddb" || meta === "shift_activations") {
+    return 60 * 1000;
+  }
+  return DEFAULT_PAGE_TTL_MS;
 }
 
 function setPageCache(key: string, rows: Record<string, unknown>[], ttlMs: number) {
@@ -80,10 +86,10 @@ async function fetchSinglePage(
   forceRefresh = false
 ): Promise<Record<string, unknown>[]> {
   const cacheKey = `${baseUrl || DEFAULT_BASE_URL}::${pid.trim()}::${meta}::${page}`;
+  const existingCached = pageCache.get(cacheKey);
   if (!forceRefresh) {
-    const cached = pageCache.get(cacheKey);
-    if (cached && cached.expiresAt > Date.now()) {
-      return cached.rows;
+    if (existingCached && existingCached.expiresAt > Date.now()) {
+      return existingCached.rows;
     }
     const pending = inFlightPages.get(cacheKey);
     if (pending) return pending;
@@ -107,6 +113,10 @@ async function fetchSinglePage(
 
       const text = await res.text();
       if (!res.ok) {
+        if (res.status === 429 && existingCached) {
+          // Gracefully serve last fresh page if InnGenius briefly rate-limits a live sync
+          return existingCached.rows;
+        }
         let msg = `InnGenius API responded with HTTP ${res.status}`;
         try {
           const parsed = JSON.parse(text) as { error?: string };
@@ -153,6 +163,8 @@ async function fetchRawDataset(options: {
   startDate?: string;
   endDate?: string;
   dateField?: string;
+  stopDateField?: string;
+  stopStartDate?: string;
   maxPages: number;
   forceRefresh?: boolean;
 }): Promise<FetchDatasetResult> {
@@ -163,16 +175,20 @@ async function fetchRawDataset(options: {
     startDate,
     endDate,
     dateField,
+    stopDateField,
+    stopStartDate,
     maxPages,
     forceRefresh = false,
   } = options;
-  const clampedMaxPages = Math.max(1, Math.min(25, maxPages));
+  const clampedMaxPages = Math.max(1, Math.min(30, maxPages));
   const rawCollected: Record<string, unknown>[] = [];
   let pagesFetched = 0;
   let truncated = false;
 
   const activeDateField =
     dateField || DATASET_DEFINITIONS[dataset].defaultDateField;
+  const effectiveStopField = stopDateField || activeDateField;
+  const effectiveStopStart = stopStartDate || startDate;
 
   for (let page = 0; page < clampedMaxPages; page++) {
     const pageRows = await fetchSinglePage(
@@ -195,14 +211,14 @@ async function fetchRawDataset(options: {
       break;
     }
 
-    if (startDate && dataset !== "FullProductList") {
+    if (effectiveStopStart && dataset !== "FullProductList") {
       const normalizedPage = normalizeDatasetRows(dataset, pageRows);
       const dates = normalizedPage
-        .map((r) => extractYmd(String(r[activeDateField] ?? "")))
+        .map((r) => extractYmd(String(r[effectiveStopField] ?? "")))
         .filter((d): d is string => Boolean(d));
       if (dates.length > 0) {
         const newestOnPage = dates.reduce((a, b) => (a > b ? a : b));
-        if (newestOnPage < startDate) {
+        if (newestOnPage < effectiveStopStart) {
           break;
         }
       }
@@ -291,7 +307,7 @@ async function fetchCombinedDataset(options: {
   } = options;
   const activeDateField =
     dateField || DATASET_DEFINITIONS[dataset].defaultDateField;
-  const lookupPages = Math.min(25, Math.max(4, maxPages));
+  const lookupPages = Math.min(30, Math.max(6, maxPages));
 
   if (dataset === "combined_ledger") {
     const useDateStop = activeDateField === "activity_date" ? startDate : undefined;
@@ -476,13 +492,16 @@ async function fetchCombinedDataset(options: {
   }
 
   if (dataset === "pos_checks") {
-    const [chargesRes, paymentsRes, prodRes, resRes] = await Promise.all([
+    const safeStopDate = startDate ? addDaysYmd(startDate, -1) : undefined;
+    const [chargesRes, paymentsRes, prodRes, resRes, shiftsRes] = await Promise.all([
       fetchRawDataset({
         property,
         dataset: "chargesdb",
         authHeader,
         startDate,
         dateField: "chargedate",
+        stopDateField: "created_day",
+        stopStartDate: safeStopDate,
         maxPages,
         forceRefresh,
       }),
@@ -490,7 +509,7 @@ async function fetchCombinedDataset(options: {
         property,
         dataset: "paymentsdb",
         authHeader,
-        startDate: startDate ? addDaysYmd(startDate, -1) : undefined,
+        startDate: safeStopDate,
         dateField: "date_day",
         maxPages,
         forceRefresh,
@@ -500,14 +519,21 @@ async function fetchCombinedDataset(options: {
         dataset: "FullProductList",
         authHeader,
         maxPages: 3,
-        forceRefresh,
+        forceRefresh: false,
       }),
       fetchRawDataset({
         property,
         dataset: "reservationdetaileddb",
         authHeader,
-        maxPages: lookupPages,
-        forceRefresh,
+        maxPages: Math.min(4, lookupPages),
+        forceRefresh: false,
+      }),
+      fetchRawDataset({
+        property,
+        dataset: "shift_activations",
+        authHeader,
+        maxPages: Math.min(4, lookupPages),
+        forceRefresh: false,
       }),
     ]);
 
@@ -516,8 +542,10 @@ async function fetchCombinedDataset(options: {
       payments: paymentsRes.rows,
       products: prodRes.rows,
       reservations: resRes.rows,
+      shifts: shiftsRes.rows,
       startDate,
       endDate,
+      timeZone: property.timezone || "Asia/Phnom_Penh",
     });
 
     return {
@@ -526,14 +554,127 @@ async function fetchCombinedDataset(options: {
         chargesRes.pagesFetched +
         paymentsRes.pagesFetched +
         prodRes.pagesFetched +
-        resRes.pagesFetched,
+        resRes.pagesFetched +
+        shiftsRes.pagesFetched,
       totalRawRows:
         chargesRes.totalRawRows +
         paymentsRes.totalRawRows +
         prodRes.totalRawRows +
-        resRes.totalRawRows,
+        resRes.totalRawRows +
+        shiftsRes.totalRawRows,
+      truncated: chargesRes.truncated || paymentsRes.truncated,
+      fetchedAt: new Date().toISOString(),
+    };
+  }
+
+  if (dataset === "night_audit") {
+    const safeStopDate = startDate ? addDaysYmd(startDate, -1) : undefined;
+    const [resRes, chargesRes, paymentsRes, prodRes, shiftsRes] = await Promise.all([
+      fetchRawDataset({
+        property,
+        dataset: "reservationdetaileddb",
+        authHeader,
+        maxPages: Math.max(lookupPages, 12),
+        forceRefresh,
+      }),
+      fetchRawDataset({
+        property,
+        dataset: "chargesdb",
+        authHeader,
+        stopDateField: "created_day",
+        stopStartDate: safeStopDate ? addDaysYmd(safeStopDate, -30) : undefined,
+        maxPages,
+        forceRefresh,
+      }),
+      fetchRawDataset({
+        property,
+        dataset: "paymentsdb",
+        authHeader,
+        startDate: safeStopDate,
+        dateField: "date_day",
+        maxPages,
+        forceRefresh,
+      }),
+      fetchRawDataset({
+        property,
+        dataset: "FullProductList",
+        authHeader,
+        maxPages: 3,
+        forceRefresh: false,
+      }),
+      fetchRawDataset({
+        property,
+        dataset: "shift_activations",
+        authHeader,
+        maxPages: Math.min(4, lookupPages),
+        forceRefresh: false,
+      }),
+    ]);
+
+    const rows = buildNightAuditRows({
+      reservations: resRes.rows,
+      charges: chargesRes.rows,
+      payments: paymentsRes.rows,
+      products: prodRes.rows,
+      shifts: shiftsRes.rows,
+      startDate,
+      endDate,
+      timeZone: property.timezone || "Asia/Phnom_Penh",
+    });
+
+    return {
+      rows,
+      pagesFetched:
+        resRes.pagesFetched +
+        chargesRes.pagesFetched +
+        paymentsRes.pagesFetched +
+        prodRes.pagesFetched +
+        shiftsRes.pagesFetched,
+      totalRawRows:
+        resRes.totalRawRows +
+        chargesRes.totalRawRows +
+        paymentsRes.totalRawRows +
+        prodRes.totalRawRows +
+        shiftsRes.totalRawRows,
       truncated:
-        chargesRes.truncated || paymentsRes.truncated || resRes.truncated,
+        resRes.truncated || chargesRes.truncated || paymentsRes.truncated,
+      fetchedAt: new Date().toISOString(),
+    };
+  }
+
+  if (dataset === "breakfast_breakdown") {
+    const targetDate = startDate || endDate;
+    const [resRes, chargesRes] = await Promise.all([
+      fetchRawDataset({
+        property,
+        dataset: "reservationdetaileddb",
+        authHeader,
+        maxPages: Math.max(lookupPages, 12),
+        forceRefresh,
+      }),
+      fetchRawDataset({
+        property,
+        dataset: "chargesdb",
+        authHeader,
+        stopDateField: "created_day",
+        stopStartDate: targetDate ? addDaysYmd(targetDate, -30) : undefined,
+        maxPages: Math.min(maxPages, 8),
+        forceRefresh: false,
+      }),
+    ]);
+
+    const rows = buildBreakfastBreakdownRows({
+      reservations: resRes.rows,
+      charges: chargesRes.rows,
+      targetDate,
+      timeZone: property.timezone || "Asia/Phnom_Penh",
+    });
+
+    return {
+      rows,
+      pagesFetched: resRes.pagesFetched + chargesRes.pagesFetched,
+      totalRawRows: resRes.totalRawRows + chargesRes.totalRawRows,
+      truncated: resRes.truncated,
       fetchedAt: new Date().toISOString(),
     };
   }
@@ -588,7 +729,7 @@ export async function fetchPropertyDataset(options: {
     startDate,
     endDate,
     dateField,
-    maxPages = 8,
+    maxPages = 12,
     forceRefresh = false,
   } = options;
   const password = decryptSecret(property.passwordEncrypted);

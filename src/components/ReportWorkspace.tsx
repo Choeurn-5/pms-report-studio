@@ -25,8 +25,10 @@ import {
   X,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { BreakfastBreakdownView } from "@/components/BreakfastBreakdownView";
 import { CustomizeModal } from "@/components/CustomizeModal";
 import { DateRangePicker } from "@/components/DateRangePicker";
+import { NightAuditReportView } from "@/components/NightAuditReportView";
 import { PosCheckReportView } from "@/components/PosCheckReportView";
 import { ReportCharts } from "@/components/ReportCharts";
 import { ReportTable, type TableColumnSpec } from "@/components/ReportTable";
@@ -44,8 +46,12 @@ import {
   buildDynamicDatasetDefinition,
   DATASET_DEFINITIONS,
 } from "@/lib/datasets";
-import { resolveDatePreset } from "@/lib/dates";
+import { resolveDatePreset, utcIsoToLocalHms } from "@/lib/dates";
 import {
+  exportBreakfastPdf,
+  exportBreakfastXlsx,
+  exportNightAuditPdf,
+  exportNightAuditXlsx,
   exportPosChecksPdf,
   exportPosChecksXlsx,
   exportReportDelimited,
@@ -144,6 +150,22 @@ const FACET_FIELDS: Record<DatasetKey, string[]> = {
     "check_date",
     "product_name",
   ],
+  night_audit: [
+    "section",
+    "roomtype",
+    "source",
+    "payment_method",
+    "category_name",
+    "state_label",
+  ],
+  breakfast_breakdown: [
+    "breakfast_status",
+    "company",
+    "nationality",
+    "is_checking_out",
+    "is_occupied",
+    "roomtype",
+  ],
   paymentsdb: [
     "paytype",
     "paymenttype",
@@ -203,12 +225,12 @@ export function ReportWorkspace({
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>("");
 
   // Active report working config
-  const [dataset, setDataset] = useState<DatasetKey>("combined_ledger");
+  const [dataset, setDataset] = useState<DatasetKey>("pos_checks");
   const [reportName, setReportName] = useState<string>(
-    "All-in-One PMS Master Report (Combined)"
+    "POS Check Detail (Bills per Day)"
   );
-  const [dateField, setDateField] = useState<string>("activity_date");
-  const [datePreset, setDatePreset] = useState<DatePreset>("last_30_days");
+  const [dateField, setDateField] = useState<string>("check_date");
+  const [datePreset, setDatePreset] = useState<DatePreset>("today");
   const [startDate, setStartDate] = useState<string>("");
   const [endDate, setEndDate] = useState<string>("");
   const [visibleColumns, setVisibleColumns] = useState<string[]>([]);
@@ -237,8 +259,10 @@ export function ReportWorkspace({
   const [draftFilterField, setDraftFilterField] = useState<string>("");
   const [draftFilterOp, setDraftFilterOp] = useState<FilterOperator>("contains");
   const [draftFilterVal, setDraftFilterVal] = useState<string>("");
-  const [maxPages, setMaxPages] = useState<number>(8);
+  const [maxPages, setMaxPages] = useState<number>(12);
   const [showCharts, setShowCharts] = useState(false);
+  const [liveSync, setLiveSync] = useState(true);
+  const [posTableMode, setPosTableMode] = useState(false);
 
   // Data fetching states
   const [bootLoading, setBootLoading] = useState(true);
@@ -328,43 +352,10 @@ export function ReportWorkspace({
       setDraftFilterVal("");
       setSearchQuery("");
       setShowCharts(false);
+      setPosTableMode(false);
     },
     []
   );
-
-  const switchRawDataset = (nextDataset: DatasetKey) => {
-    const def = DATASET_DEFINITIONS[nextDataset];
-    setSelectedTemplateId("");
-    setDataset(nextDataset);
-    setReportName(`${def.name} (Custom View)`);
-    setDateField(def.defaultDateField);
-    const preset: DatePreset = nextDataset === "FullProductList" ? "all" : "last_30_days";
-    setDatePreset(preset);
-    const resolved = resolveDatePreset(preset, selectedProperty?.timezone);
-    setStartDate(resolved.startDate);
-    setEndDate(resolved.endDate);
-    setVisibleColumns(def.fields.filter((f) => f.defaultVisible).map((f) => f.key));
-    setColumnAliases({});
-    setColumnFormats({});
-    setQuickFilterFields(undefined);
-    setCalculatedFields([]);
-    setFilters([]);
-    setFilterLogic("AND");
-    setGroupBy(null);
-    setSortBy(null);
-    setChart({
-      type: "bar",
-      xField: def.fields.find((f) => f.groupable)?.key || def.fields[0].key,
-      yField: def.fields.find((f) => f.aggregatable)?.key || def.fields[0].key,
-      aggregation: "sum",
-    });
-    setKpis([]);
-    setFacetValues({});
-    setQuickRules([]);
-    setDraftFilterVal("");
-    setSearchQuery("");
-    setShowCharts(false);
-  };
 
   // Initial load of properties & templates
   useEffect(() => {
@@ -599,11 +590,13 @@ export function ReportWorkspace({
   }, [exportMenuOpen]);
 
   // Fetch live PMS data whenever property, dataset, date range, or maxPages changes
-  const runQuery = useCallback(async (forceRefresh = false) => {
+  const runQuery = useCallback(async (forceRefresh = false, silent = false) => {
     if (!selectedProperty) return;
     await Promise.resolve();
-    setQueryLoading(true);
-    setQueryError(null);
+    if (!silent) {
+      setQueryLoading(true);
+      setQueryError(null);
+    }
     try {
       const res = await fetch("/api/reports/query", {
         method: "POST",
@@ -625,6 +618,7 @@ export function ReportWorkspace({
         throw new Error(data.error || "Failed to load report data");
       }
       setRawRows(data.rows ?? []);
+      setQueryError(null);
       setFetchMeta({
         pagesFetched: data.pagesFetched ?? 1,
         totalRawRows: data.totalRawRows ?? 0,
@@ -632,10 +626,14 @@ export function ReportWorkspace({
         fetchedAt: data.fetchedAt ?? new Date().toISOString(),
       });
     } catch (err) {
-      setQueryError(err instanceof Error ? err.message : "Query error");
-      setRawRows([]);
+      if (!silent) {
+        setQueryError(err instanceof Error ? err.message : "Query error");
+        setRawRows([]);
+      }
     } finally {
-      setQueryLoading(false);
+      if (!silent) {
+        setQueryLoading(false);
+      }
     }
   }, [selectedProperty, mode, initialClientToken, dataset, startDate, endDate, dateField, maxPages]);
 
@@ -646,6 +644,26 @@ export function ReportWorkspace({
     }, 0);
     return () => clearTimeout(timer);
   }, [bootLoading, selectedProperty, runQuery]);
+
+  // Real-time background live sync every 30s (and immediately when tab becomes visible)
+  useEffect(() => {
+    if (!liveSync || bootLoading || !selectedProperty) return;
+    const interval = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void runQuery(true, true);
+      }
+    }, 30000);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void runQuery(true, true);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [liveSync, bootLoading, selectedProperty, runQuery]);
 
   // Compute calculated fields + filter rules + facets + search
   const rowsWithCalc = useMemo(
@@ -819,12 +837,16 @@ export function ReportWorkspace({
     const payload = buildExportPayload();
     if (format === "xlsx") {
       if (dataset === "pos_checks") exportPosChecksXlsx(payload);
+      else if (dataset === "night_audit") exportNightAuditXlsx(payload);
+      else if (dataset === "breakfast_breakdown") exportBreakfastXlsx(payload);
       else exportReportXlsx(payload);
     } else if (format === "csv") exportReportDelimited(payload, "csv");
     else if (format === "tsv") exportReportDelimited(payload, "tsv");
     else if (format === "json") exportReportJson(payload);
     else if (format === "pdf") {
       if (dataset === "pos_checks") exportPosChecksPdf(payload);
+      else if (dataset === "night_audit") exportNightAuditPdf(payload);
+      else if (dataset === "breakfast_breakdown") exportBreakfastPdf(payload);
       else exportReportPdf(payload);
     }
   };
@@ -1139,6 +1161,33 @@ export function ReportWorkspace({
                         : ` (${fetchMeta.pagesFetched} page${fetchMeta.pagesFetched === 1 ? "" : "s"})`}
                     </span>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => setLiveSync((v) => !v)}
+                    title={
+                      liveSync
+                        ? "Real-time auto-sync active (updates every 30s) — click to pause"
+                        : "Real-time auto-sync paused — click to resume"
+                    }
+                    className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10.5px] font-semibold border cursor-pointer transition-colors ${
+                      liveSync
+                        ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                        : "border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-muted)]"
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        liveSync ? "bg-emerald-500 animate-pulse" : "bg-[var(--text-muted)]"
+                      }`}
+                    />
+                    <span>
+                      {liveSync ? "Live" : "Paused"}
+                      {fetchMeta?.fetchedAt
+                        ? ` · ${utcIsoToLocalHms(fetchMeta.fetchedAt, selectedProperty?.timezone || "Asia/Phnom_Penh")}`
+                        : ""}
+                    </span>
+                  </button>
                 </div>
                 <h1 className="text-base sm:text-xl font-semibold tracking-tight leading-snug">
                   {reportName}
@@ -1350,23 +1399,6 @@ export function ReportWorkspace({
 
               {mode === "studio" && (
                 <div className="flex items-center gap-1.5 text-xs min-w-0 w-full sm:w-auto">
-                  <Database className="h-3.5 w-3.5 text-[var(--text-muted)] shrink-0" />
-                  <span className="font-medium text-[var(--text-secondary)] shrink-0">Dataset:</span>
-                  <select
-                    aria-label="Select InnGenius dataset"
-                    value="combined_ledger"
-                    onChange={() => switchRawDataset("combined_ledger")}
-                    className="flex-1 sm:flex-none min-w-0 h-9 sm:h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium"
-                  >
-                    <option value="combined_ledger">
-                      All-in-One Combined PMS Ledger (All 5 Databases)
-                    </option>
-                  </select>
-                </div>
-              )}
-
-              {mode === "studio" && (
-                <div className="flex items-center gap-1.5 text-xs min-w-0 w-full sm:w-auto">
                   <Layers className="h-3.5 w-3.5 text-[var(--text-muted)] shrink-0" />
                   <select
                     aria-label="Group rows by column"
@@ -1531,10 +1563,10 @@ export function ReportWorkspace({
                         onChange={(e) => setMaxPages(Number(e.target.value))}
                         className="h-9 sm:h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 text-xs"
                       >
-                        <option value={3}>Fast (3 pages)</option>
-                        <option value={8}>Standard (8 pages)</option>
-                        <option value={15}>Deep (15 pages)</option>
-                        <option value={25}>Max (25 pages)</option>
+                        <option value={5}>Fast (5 pages)</option>
+                        <option value={12}>Standard (12 pages)</option>
+                        <option value={20}>Deep (20 pages)</option>
+                        <option value={30}>Max (30 pages)</option>
                       </select>
                     </div>
 
@@ -1810,13 +1842,76 @@ export function ReportWorkspace({
               <Loader2 className="h-5 w-5 animate-spin text-[var(--accent)]" />
               <span>Fetching live data from InnGenius PMS...</span>
             </div>
-          ) : dataset === "pos_checks" && !groupBy ? (
-            <PosCheckReportView
+          ) : dataset === "breakfast_breakdown" && !groupBy ? (
+            <BreakfastBreakdownView rows={filteredRows} />
+          ) : dataset === "night_audit" && !groupBy ? (
+            <NightAuditReportView
               rows={filteredRows}
-              currency={selectedProperty?.currency || "USD"}
+              propertyId={selectedProperty?.id}
               propertyName={selectedProperty?.name || ""}
-              propertyCode={selectedProperty?.code || ""}
+              currency={selectedProperty?.currency || "USD"}
             />
+          ) : dataset === "pos_checks" && !groupBy ? (
+            <div className="space-y-2.5">
+              {visibleColumns.some(
+                (k) =>
+                  ![
+                    "item_code",
+                    "description",
+                    "check_date",
+                    "check_time",
+                    "qty",
+                    "unit_price",
+                    "discounts",
+                    "extended_amt",
+                  ].includes(k)
+              ) && (
+                <div className="no-print flex items-center justify-end gap-1.5 text-xs">
+                  <span className="text-[var(--text-muted)] mr-1">View:</span>
+                  <button
+                    type="button"
+                    onClick={() => setPosTableMode(false)}
+                    className={`h-7 px-2.5 rounded-md border text-[11px] font-semibold cursor-pointer ${
+                      !posTableMode
+                        ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
+                        : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    Folio View
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPosTableMode(true)}
+                    className={`h-7 px-2.5 rounded-md border text-[11px] font-semibold cursor-pointer ${
+                      posTableMode
+                        ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
+                        : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    All Columns Table ({activeColumns.length})
+                  </button>
+                </div>
+              )}
+              {posTableMode ? (
+                <ReportTable
+                  key={`${dataset}-tbl-${selectedTemplateId}-${sortBy?.field ?? "none"}-${sortBy?.desc ? "d" : "a"}`}
+                  caption={`${reportName} — ${selectedProperty?.name || ""}`}
+                  rows={filteredRows}
+                  columns={activeColumns}
+                  currency={selectedProperty?.currency || "USD"}
+                  groupBy={groupBy}
+                  totalsRow={totalsRow}
+                  initialSort={sortBy}
+                />
+              ) : (
+                <PosCheckReportView
+                  rows={filteredRows}
+                  currency={selectedProperty?.currency || "USD"}
+                  propertyName={selectedProperty?.name || ""}
+                  propertyCode={selectedProperty?.code || ""}
+                />
+              )}
+            </div>
           ) : (
             <ReportTable
               key={`${dataset}-${selectedTemplateId}-${sortBy?.field ?? "none"}-${sortBy?.desc ? "d" : "a"}`}
@@ -1864,6 +1959,22 @@ export function ReportWorkspace({
           setChart(next.chart);
           setKpis(next.kpis);
           setFacetValues({});
+          if (dataset === "pos_checks") {
+            const hasExtraCols = next.visibleColumns.some(
+              (k) =>
+                ![
+                  "item_code",
+                  "description",
+                  "check_date",
+                  "check_time",
+                  "qty",
+                  "unit_price",
+                  "discounts",
+                  "extended_amt",
+                ].includes(k)
+            );
+            setPosTableMode(hasExtraCols);
+          }
         }}
       />
 

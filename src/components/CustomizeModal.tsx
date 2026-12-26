@@ -8,6 +8,7 @@ import {
   Calculator,
   Check,
   Columns3,
+  Database,
   Filter,
   Layers,
   LineChart as LineChartIcon,
@@ -62,6 +63,101 @@ const COLUMN_FORMAT_OPTIONS: { value: ColumnType; label: string }[] = [
 ];
 
 const FORMULA_OPS = ["+", "-", "*", "/", "(", ")"];
+
+const DATABASE_META: Record<
+  string,
+  { label: string; apiName?: string; dotClass: string; badgeClass: string }
+> = {
+  "POS Checks": {
+    label: "POS Checks",
+    apiName: "Folio / Check",
+    dotClass: "bg-sky-500",
+    badgeClass: "bg-sky-500/10 text-sky-600 dark:text-sky-300 border-sky-500/25",
+  },
+  "Night Audit": {
+    label: "Night Audit",
+    apiName: "Daily Summary",
+    dotClass: "bg-red-500",
+    badgeClass: "bg-red-500/10 text-red-600 dark:text-red-300 border-red-500/25",
+  },
+  Breakfast: {
+    label: "Breakfast",
+    apiName: "BF Breakdown",
+    dotClass: "bg-orange-500",
+    badgeClass: "bg-orange-500/10 text-orange-600 dark:text-orange-300 border-orange-500/25",
+  },
+  Core: {
+    label: "Core",
+    dotClass: "bg-slate-400",
+    badgeClass: "bg-slate-500/10 text-slate-600 dark:text-slate-300 border-slate-500/25",
+  },
+  Funds: {
+    label: "Funds",
+    apiName: "paymentsdb",
+    dotClass: "bg-emerald-500",
+    badgeClass: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-300 border-emerald-500/25",
+  },
+  Reservations: {
+    label: "Reservations",
+    apiName: "reservationdetaileddb",
+    dotClass: "bg-indigo-500",
+    badgeClass: "bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 border-indigo-500/25",
+  },
+  Charges: {
+    label: "Charges",
+    apiName: "chargesdb",
+    dotClass: "bg-amber-500",
+    badgeClass: "bg-amber-500/10 text-amber-600 dark:text-amber-300 border-amber-500/25",
+  },
+  Products: {
+    label: "Products",
+    apiName: "FullProductList",
+    dotClass: "bg-violet-500",
+    badgeClass: "bg-violet-500/10 text-violet-600 dark:text-violet-300 border-violet-500/25",
+  },
+  Shifts: {
+    label: "Shifts",
+    apiName: "shift_activations",
+    dotClass: "bg-rose-500",
+    badgeClass: "bg-rose-500/10 text-rose-600 dark:text-rose-300 border-rose-500/25",
+  },
+  Calculated: {
+    label: "Calculated",
+    apiName: "fx",
+    dotClass: "bg-cyan-500",
+    badgeClass: "bg-cyan-500/10 text-cyan-600 dark:text-cyan-300 border-cyan-500/25",
+  },
+  Discovered: {
+    label: "Auto-Discovered",
+    apiName: "Extra API",
+    dotClass: "bg-teal-500",
+    badgeClass: "bg-teal-500/10 text-teal-600 dark:text-teal-300 border-teal-500/25",
+  },
+};
+
+const GROUP_DISPLAY_ORDER = [
+  "POS Checks",
+  "Night Audit",
+  "Breakfast",
+  "Core",
+  "Funds",
+  "Reservations",
+  "Charges",
+  "Products",
+  "Shifts",
+  "Calculated",
+  "Discovered",
+];
+
+function getDbMeta(group: string) {
+  return (
+    DATABASE_META[group] ?? {
+      label: group,
+      dotClass: "bg-slate-400",
+      badgeClass: "bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)]",
+    }
+  );
+}
 
 interface FieldOption {
   key: string;
@@ -194,16 +290,6 @@ export function CustomizeModal({
 
   // Ordered groups for filter pills & <optgroup> selects
   const groupedFields = useMemo(() => {
-    const order = [
-      "Core",
-      "Funds",
-      "Reservations",
-      "Charges",
-      "Products",
-      "Shifts",
-      "Calculated",
-      "Discovered",
-    ];
     const map = new Map<string, FieldOption[]>();
     for (const f of allAvailableFields) {
       const list = map.get(f.sourceGroup) ?? [];
@@ -211,8 +297,8 @@ export function CustomizeModal({
       map.set(f.sourceGroup, list);
     }
     return Array.from(map.entries()).sort((a, b) => {
-      const ia = order.indexOf(a[0]);
-      const ib = order.indexOf(b[0]);
+      const ia = GROUP_DISPLAY_ORDER.indexOf(a[0]);
+      const ib = GROUP_DISPLAY_ORDER.indexOf(b[0]);
       if (ia === -1 && ib === -1) return a[0].localeCompare(b[0]);
       if (ia === -1) return 1;
       if (ib === -1) return -1;
@@ -273,6 +359,37 @@ export function CustomizeModal({
       );
     });
   }, [allAvailableFields, selectedGroup, colSearch, liveFieldStats.firstNonEmpty]);
+
+  const filteredGroupedFields = useMemo(() => {
+    const map = new Map<string, FieldOption[]>();
+    for (const f of filteredAvailableFields) {
+      const list = map.get(f.sourceGroup) ?? [];
+      list.push(f);
+      map.set(f.sourceGroup, list);
+    }
+    return Array.from(map.entries()).sort((a, b) => {
+      const ia = GROUP_DISPLAY_ORDER.indexOf(a[0]);
+      const ib = GROUP_DISPLAY_ORDER.indexOf(b[0]);
+      if (ia === -1 && ib === -1) return a[0].localeCompare(b[0]);
+      if (ia === -1) return 1;
+      if (ib === -1) return -1;
+      return ia - ib;
+    });
+  }, [filteredAvailableFields]);
+
+  const selectDatabaseGroup = (items: FieldOption[]) => {
+    setDraftCols((prev) => {
+      const next = [...prev];
+      const set = new Set(prev);
+      for (const f of items) {
+        if (!set.has(f.key)) {
+          set.add(f.key);
+          next.push(f.key);
+        }
+      }
+      return next;
+    });
+  };
 
   // Live preview of formula currently being typed against Row #1
   const formulaPreview = useMemo(() => {
@@ -500,8 +617,9 @@ export function CustomizeModal({
             <h1 id="customize-dialog-title" className="text-sm sm:text-base font-semibold">
               Customize Report Builder
             </h1>
-            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] px-2 py-0.5 text-[10px] font-semibold">
-              {allAvailableFields.length} PMS Variables
+            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] px-2.5 py-0.5 text-[10px] font-semibold">
+              <Database className="h-3 w-3" />
+              {allAvailableFields.length} PMS Variables · {groupedFields.length} Sections
             </span>
             {discoveredCount > 0 && (
               <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 text-[var(--success)] px-2 py-0.5 text-[10px] font-semibold">
@@ -653,20 +771,31 @@ export function CustomizeModal({
                   >
                     All ({allAvailableFields.length})
                   </button>
-                  {groupedFields.map(([groupName, items]) => (
-                    <button
-                      key={groupName}
-                      type="button"
-                      onClick={() => setSelectedGroup(groupName)}
-                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium border transition-colors cursor-pointer ${
-                        selectedGroup === groupName
-                          ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]"
-                          : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
-                      }`}
-                    >
-                      {groupName} ({items.length})
-                    </button>
-                  ))}
+                  {groupedFields.map(([groupName, items]) => {
+                    const meta = getDbMeta(groupName);
+                    const active = selectedGroup === groupName;
+                    return (
+                      <button
+                        key={groupName}
+                        type="button"
+                        onClick={() => setSelectedGroup(groupName)}
+                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium border transition-colors cursor-pointer ${
+                          active
+                            ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]"
+                            : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
+                        }`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            active ? "bg-white" : meta.dotClass
+                          }`}
+                        />
+                        <span>{meta.label}</span>
+                        <span className="opacity-75">({items.length})</span>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
 
@@ -678,56 +807,97 @@ export function CustomizeModal({
                 className="w-full h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 text-xs"
               />
 
-              <div className="lg:max-h-[360px] lg:overflow-y-auto space-y-1 pr-0.5 lg:pr-1">
-                {filteredAvailableFields.length === 0 ? (
+              <div className="lg:max-h-[380px] lg:overflow-y-auto space-y-3 pr-0.5 lg:pr-1">
+                {filteredGroupedFields.length === 0 ? (
                   <p className="text-xs text-[var(--text-muted)] text-center py-8">
                     No variables match &ldquo;{colSearch}&rdquo;.
                   </p>
                 ) : (
-                  filteredAvailableFields.map((f) => {
-                    const checked = draftCols.includes(f.key);
-                    const sampleVal = liveFieldStats.firstNonEmpty.get(f.key);
-                    const activeType = draftFormats[f.key] ?? f.type;
+                  filteredGroupedFields.map(([groupName, items]) => {
+                    const meta = getDbMeta(groupName);
+                    const selectedInGroup = items.filter((it) =>
+                      draftCols.includes(it.key)
+                    ).length;
                     return (
-                      <label
-                        key={f.key}
-                        className={`flex items-start justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs border transition-colors cursor-pointer ${
-                          checked
-                            ? "border-[var(--accent)]/50 bg-[var(--accent-soft)]/30"
-                            : "border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)]"
-                        }`}
+                      <section
+                        key={groupName}
+                        className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/40 overflow-hidden"
                       >
-                        <span className="flex items-start gap-2 min-w-0">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => toggleColumn(f.key)}
-                            className="mt-0.5"
-                          />
-                          <span className="min-w-0">
-                            <span className="flex items-center gap-1.5 flex-wrap">
-                              <span className="font-medium truncate">
-                                {f.defaultLabel}
-                              </span>
-                              <span className="text-[10px] px-1.5 py-0 rounded bg-[var(--bg-elevated)] text-[var(--text-secondary)] border border-[var(--border-subtle)]">
-                                {f.sourceGroup}
-                              </span>
-                              {f.isCalculated && (
-                                <span className="text-[10px] px-1.5 py-0 rounded bg-[var(--accent-soft)] text-[var(--accent)] font-mono">
-                                  fx
+                        {/* Sticky Database Section Header */}
+                        <div className="sticky top-0 z-10 flex items-center justify-between gap-2 px-3 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)]/95 backdrop-blur-xs">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              aria-hidden="true"
+                              className={`h-2 w-2 rounded-full shrink-0 ${meta.dotClass}`}
+                            />
+                            <span className="text-[11px] font-bold text-[var(--text-primary)] truncate">
+                              {meta.label}
+                            </span>
+                            {meta.apiName && (
+                              <code className="text-[10px] font-mono px-1.5 py-0 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-muted)] truncate hidden sm:inline">
+                                {meta.apiName}
+                              </code>
+                            )}
+                            <span className="text-[10px] font-mono text-[var(--text-muted)] shrink-0">
+                              {selectedInGroup}/{items.length}
+                            </span>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => selectDatabaseGroup(items)}
+                            className="text-[11px] font-semibold text-[var(--accent)] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            + Add all
+                          </button>
+                        </div>
+
+                        <div className="p-1.5 space-y-1">
+                          {items.map((f) => {
+                            const checked = draftCols.includes(f.key);
+                            const sampleVal = liveFieldStats.firstNonEmpty.get(f.key);
+                            const activeType = draftFormats[f.key] ?? f.type;
+                            return (
+                              <label
+                                key={f.key}
+                                className={`flex items-start justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs border transition-colors cursor-pointer ${
+                                  checked
+                                    ? "border-[var(--accent)]/50 bg-[var(--accent-soft)]/35"
+                                    : "border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)]"
+                                }`}
+                              >
+                                <span className="flex items-start gap-2 min-w-0">
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() => toggleColumn(f.key)}
+                                    className="mt-0.5"
+                                  />
+                                  <span className="min-w-0">
+                                    <span className="flex items-center gap-1.5 flex-wrap">
+                                      <span className="font-medium truncate">
+                                        {f.defaultLabel}
+                                      </span>
+                                      {f.isCalculated && (
+                                        <span className="text-[10px] px-1.5 py-0 rounded bg-[var(--accent-soft)] text-[var(--accent)] font-mono">
+                                          fx
+                                        </span>
+                                      )}
+                                    </span>
+                                    <span className="truncate text-[10px] font-mono text-[var(--text-muted)] block">
+                                      {f.key}
+                                      {sampleVal ? ` · e.g. ${sampleVal}` : ""}
+                                    </span>
+                                  </span>
                                 </span>
-                              )}
-                            </span>
-                            <span className="truncate text-[10px] font-mono text-[var(--text-muted)] block">
-                              {f.key}
-                              {sampleVal ? ` · e.g. ${sampleVal}` : ""}
-                            </span>
-                          </span>
-                        </span>
-                        <span className="text-[10px] font-mono text-[var(--text-muted)] shrink-0 mt-0.5">
-                          {activeType}
-                        </span>
-                      </label>
+                                <span className="text-[10px] font-mono text-[var(--text-muted)] shrink-0 mt-0.5">
+                                  {activeType}
+                                </span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </section>
                     );
                   })
                 )}

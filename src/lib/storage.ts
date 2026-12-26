@@ -2,13 +2,19 @@ import fs from "fs/promises";
 import path from "path";
 import type { Firestore } from "firebase-admin/firestore";
 import { createClientPortalToken } from "@/lib/client-access";
-import { encryptSecret, sealJson } from "@/lib/crypto";
-import { DEFAULT_REPORT_TEMPLATES } from "@/lib/datasets";
+import { decryptSecret, encryptSecret, sealJson } from "@/lib/crypto";
+import {
+  DEFAULT_REPORT_TEMPLATES,
+  isLegacyRemovedTemplateId,
+} from "@/lib/datasets";
 import { getAdminFirestore, isFirestoreConfigured } from "@/lib/firebase-admin";
 import type {
   DatasetKey,
+  DeliveryChannelStatus,
+  DeliverySettings,
   PropertyConfig,
   PublicPropertyConfig,
+  ReportSchedule,
   ReportTemplate,
   StorageHealth,
 } from "@/types/pms";
@@ -16,10 +22,93 @@ import type {
 interface StudioStore {
   properties: PropertyConfig[];
   templates: ReportTemplate[];
+  schedules?: ReportSchedule[];
+  deliverySettings?: DeliverySettings;
 }
 
 const PROPERTIES_COLLECTION = "studio_properties";
 const TEMPLATES_COLLECTION = "studio_templates";
+const SCHEDULES_COLLECTION = "studio_schedules";
+const SETTINGS_COLLECTION = "studio_settings";
+const DELIVERY_DOC_ID = "delivery";
+
+export function resolveDeliveryConfig(settings?: DeliverySettings): {
+  telegramBotToken: string;
+  telegramSource: "admin" | "env" | "none";
+  smtpHost: string;
+  smtpPort: number;
+  smtpSecure: boolean;
+  smtpUser: string;
+  smtpPass: string;
+  smtpFrom: string;
+  smtpSource: "admin" | "env" | "none";
+  cronSecret: string;
+} {
+  const uiToken = decryptSecret(settings?.telegramBotTokenEncrypted).trim();
+  const envToken = (process.env.TELEGRAM_BOT_TOKEN || "").trim();
+  const telegramBotToken = uiToken || envToken;
+  const telegramSource = uiToken ? "admin" : envToken ? "env" : "none";
+
+  const uiHost = (settings?.smtpHost || "").trim();
+  const envHost = (process.env.SMTP_HOST || "").trim();
+  const smtpHost = uiHost || envHost;
+
+  const uiUser = (settings?.smtpUser || "").trim();
+  const envUser = (process.env.SMTP_USER || "").trim();
+  const smtpUser = uiUser || envUser;
+
+  const uiPass = decryptSecret(settings?.smtpPassEncrypted);
+  const envPass = process.env.SMTP_PASS || "";
+  const smtpPass = uiPass || envPass;
+
+  const smtpPort = Number(settings?.smtpPort || process.env.SMTP_PORT || 465);
+  const smtpSecure =
+    settings?.smtpSecure !== undefined
+      ? Boolean(settings.smtpSecure)
+      : process.env.SMTP_SECURE === "true" ||
+        process.env.SMTP_SECURE === "1" ||
+        smtpPort === 465;
+
+  const smtpFrom = (settings?.smtpFrom || process.env.SMTP_FROM || smtpUser).trim();
+  const uiSmtpComplete = Boolean(uiHost && uiUser && uiPass);
+  const envSmtpComplete = Boolean(envHost && envUser && envPass);
+  const smtpSource = uiSmtpComplete ? "admin" : envSmtpComplete ? "env" : "none";
+
+  const cronSecret =
+    decryptSecret(settings?.cronSecretEncrypted).trim() ||
+    (process.env.CRON_SECRET || "").trim();
+
+  return {
+    telegramBotToken,
+    telegramSource,
+    smtpHost,
+    smtpPort,
+    smtpSecure,
+    smtpUser,
+    smtpPass,
+    smtpFrom,
+    smtpSource,
+    cronSecret,
+  };
+}
+
+export function getDeliveryChannelStatus(
+  settings?: DeliverySettings
+): DeliveryChannelStatus {
+  const cfg = resolveDeliveryConfig(settings);
+  return {
+    telegramConfigured: Boolean(cfg.telegramBotToken),
+    telegramSource: cfg.telegramSource,
+    smtpConfigured: Boolean(cfg.smtpHost && cfg.smtpUser && cfg.smtpPass),
+    smtpSource: cfg.smtpSource,
+    smtpHost: cfg.smtpHost || undefined,
+    smtpPort: cfg.smtpPort,
+    smtpSecure: cfg.smtpSecure,
+    smtpUser: cfg.smtpUser || undefined,
+    smtpFrom: cfg.smtpFrom || undefined,
+    cronSecretConfigured: Boolean(cfg.cronSecret),
+  };
+}
 
 const ALL_DATASETS: DatasetKey[] = [
   "paymentsdb",
@@ -88,10 +177,12 @@ async function withFirestoreRetry<T>(fn: () => Promise<T>, retries = 2): Promise
 }
 
 async function firestoreReadStore(db: Firestore): Promise<StudioStore> {
-  const [propSnap, tplSnap] = await withFirestoreRetry(() =>
+  const [propSnap, tplSnap, schedSnap, deliveryDoc] = await withFirestoreRetry(() =>
     Promise.all([
       db.collection(PROPERTIES_COLLECTION).get(),
       db.collection(TEMPLATES_COLLECTION).get(),
+      db.collection(SCHEDULES_COLLECTION).get(),
+      db.collection(SETTINGS_COLLECTION).doc(DELIVERY_DOC_ID).get(),
     ])
   );
 
@@ -101,18 +192,28 @@ async function firestoreReadStore(db: Firestore): Promise<StudioStore> {
   const templates = tplSnap.docs.map((d) => d.data() as ReportTemplate);
   templates.sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""));
 
-  return { properties, templates };
+  const schedules = schedSnap.docs.map((d) => d.data() as ReportSchedule);
+  schedules.sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""));
+
+  const deliverySettings = deliveryDoc.exists
+    ? (deliveryDoc.data() as DeliverySettings)
+    : undefined;
+
+  return { properties, templates, schedules, deliverySettings };
 }
 
 async function firestoreWriteStore(db: Firestore, store: StudioStore): Promise<void> {
   await withFirestoreRetry(async () => {
-    const [existingProps, existingTpls] = await Promise.all([
+    const [existingProps, existingTpls, existingScheds] = await Promise.all([
       db.collection(PROPERTIES_COLLECTION).select().get(),
       db.collection(TEMPLATES_COLLECTION).select().get(),
+      db.collection(SCHEDULES_COLLECTION).select().get(),
     ]);
 
     const keepPropIds = new Set(store.properties.map((p) => p.id));
     const keepTplIds = new Set(store.templates.map((t) => t.id));
+    const schedules = store.schedules ?? [];
+    const keepSchedIds = new Set(schedules.map((s) => s.id));
 
     const batch = db.batch();
 
@@ -134,6 +235,23 @@ async function firestoreWriteStore(db: Firestore, store: StudioStore): Promise<v
     for (const tpl of store.templates) {
       const ref = db.collection(TEMPLATES_COLLECTION).doc(tpl.id);
       batch.set(ref, tpl);
+    }
+
+    if (store.schedules !== undefined) {
+      for (const doc of existingScheds.docs) {
+        if (!keepSchedIds.has(doc.id)) {
+          batch.delete(doc.ref);
+        }
+      }
+      for (const sched of schedules) {
+        const ref = db.collection(SCHEDULES_COLLECTION).doc(sched.id);
+        batch.set(ref, sched);
+      }
+    }
+
+    if (store.deliverySettings !== undefined) {
+      const ref = db.collection(SETTINGS_COLLECTION).doc(DELIVERY_DOC_ID);
+      batch.set(ref, store.deliverySettings);
     }
 
     await batch.commit();
@@ -173,42 +291,24 @@ function mergeWithDefaults(raw: StudioStore | null): StudioStore {
     }
   }
 
-  let baseTemplates =
-    raw?.templates && raw.templates.length > 0
-      ? [...raw.templates]
-      : [...DEFAULT_REPORT_TEMPLATES];
-
-  const hasAnyCombined = baseTemplates.some((t) =>
-    t.id.startsWith("tpl-combined-")
+  const savedTemplates = (raw?.templates ?? []).filter(
+    (t) => !isLegacyRemovedTemplateId(t.id)
   );
-  if (!hasAnyCombined) {
-    const combinedDefaults = DEFAULT_REPORT_TEMPLATES.filter((t) =>
-      t.id.startsWith("tpl-combined-")
-    );
-    baseTemplates = [...combinedDefaults, ...baseTemplates];
-  }
-
+  const baseTemplates = [...savedTemplates];
   const existingIds = new Set(baseTemplates.map((t) => t.id));
-  if (!existingIds.has("tpl-pos-check-detail")) {
-    const posTpl = DEFAULT_REPORT_TEMPLATES.find(
-      (t) => t.id === "tpl-pos-check-detail"
-    );
-    if (posTpl) {
-      baseTemplates = [posTpl, ...baseTemplates];
-      existingIds.add(posTpl.id);
+
+  for (const defTpl of DEFAULT_REPORT_TEMPLATES) {
+    if (!existingIds.has(defTpl.id)) {
+      baseTemplates.push(defTpl);
+      existingIds.add(defTpl.id);
     }
-  }
-  const hasIgCatalog = baseTemplates.some((t) => t.id.startsWith("tpl-ig-"));
-  if (!hasIgCatalog) {
-    const igDefaults = DEFAULT_REPORT_TEMPLATES.filter(
-      (t) => t.id.startsWith("tpl-ig-") && !existingIds.has(t.id)
-    );
-    baseTemplates = [...baseTemplates, ...igDefaults];
   }
 
   return {
     properties: baseProps,
     templates: baseTemplates,
+    schedules: Array.isArray(raw?.schedules) ? raw.schedules : [],
+    deliverySettings: raw?.deliverySettings,
   };
 }
 
@@ -217,7 +317,9 @@ export async function readStore(): Promise<{
   health: StorageHealth;
 }> {
   const envSeededCount = parseEnvProperties().length;
-  const adminAuthEnabled = Boolean(process.env.ADMIN_PASSWORD);
+  const adminAuthEnabled = Boolean(
+    process.env.ADMIN_EMAIL && process.env.ADMIN_PASSWORD
+  );
   const firestoreConfigured = isFirestoreConfigured();
   let firestoreError: string | undefined;
 
@@ -259,7 +361,9 @@ export async function readStore(): Promise<{
 
 export async function writeStore(store: StudioStore): Promise<StorageHealth> {
   const envSeededCount = parseEnvProperties().length;
-  const adminAuthEnabled = Boolean(process.env.ADMIN_PASSWORD);
+  const adminAuthEnabled = Boolean(
+    process.env.ADMIN_EMAIL && process.env.ADMIN_PASSWORD
+  );
   const firestoreConfigured = isFirestoreConfigured();
 
   if (firestoreConfigured) {

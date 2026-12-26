@@ -1,8 +1,9 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { BarChart3, Building2, ShieldCheck } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
+import { BarChart3, Building2, LogOut, ShieldCheck } from "lucide-react";
 import { ThemeToggle } from "@/components/ThemeToggle";
 
 const NAV_ITEMS = [
@@ -24,6 +25,18 @@ export function AppShell({
   brandSubtitle?: string;
 }) {
   const pathname = usePathname();
+  const router = useRouter();
+  const [signingOut, setSigningOut] = useState(false);
+
+  const handleSignOut = async () => {
+    setSigningOut(true);
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } finally {
+      router.replace("/login");
+      router.refresh();
+    }
+  };
 
   const brandContent = (
     <div className="flex items-center gap-2 shrink-0 min-w-0">
@@ -96,6 +109,19 @@ export function AppShell({
           <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
             {rightSlot && <div className="hidden md:flex items-center">{rightSlot}</div>}
             <ThemeToggle />
+            {!hideNav && (
+              <button
+                type="button"
+                onClick={handleSignOut}
+                disabled={signingOut}
+                title="Sign out of Admin Studio"
+                aria-label="Sign out"
+                className="h-8 px-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] hover:border-[var(--danger)]/40 hover:text-[var(--danger)] text-xs font-medium text-[var(--text-secondary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <LogOut className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">Logout</span>
+              </button>
+            )}
           </div>
         </div>
 

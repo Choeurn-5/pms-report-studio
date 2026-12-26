@@ -7,6 +7,15 @@ import {
   formatUsDate,
   groupRowsIntoPosChecks,
 } from "@/components/PosCheckReportView";
+import {
+  formatNaDateShort,
+  formatNaDateSlash,
+  parseNightAuditRows,
+} from "@/components/NightAuditReportView";
+import {
+  formatBfCheckout,
+  formatBfTitleDate,
+} from "@/components/BreakfastBreakdownView";
 import type { ColumnType, NormalizedRow } from "@/types/pms";
 
 export interface ExportColumn {
@@ -887,4 +896,476 @@ export function exportPosChecksPdf(payload: ExportPayload) {
   }
 
   exportReportPdf(payload);
+}
+
+export function exportNightAuditXlsx(payload: ExportPayload) {
+  const wb = XLSX.utils.book_new();
+  const data = parseNightAuditRows(payload.rows);
+  const totalRooms = Math.max(
+    data.detectedRooms,
+    data.rentedRooms + data.blockedRooms
+  );
+  const roomXNights = totalRooms * data.periodNights;
+  const revparBase = data.roomCharges > 0 ? data.roomCharges : data.revenue;
+  const revpar = roomXNights > 0 ? Number((revparBase / roomXNights).toFixed(2)) : 0;
+
+  const summarySheet = XLSX.utils.aoa_to_sheet([
+    ["Night Audit Report", payload.propertyName],
+    ["Starting Date", formatNaDateSlash(data.periodStart)],
+    ["Ending Date", formatNaDateSlash(data.periodEnd)],
+    ["Nights", data.periodNights],
+    ["Currency", payload.currency],
+    [],
+    ["KPI Metric", "Value"],
+    ["In House", data.inHouseCount],
+    ["Arrivals", data.arrivalsCount],
+    ["Departures", data.departuresCount],
+    ["Revenue", data.revenue],
+    ["ADR", data.adr],
+    ["REVPAR", revpar],
+    ["Room Charges", data.roomCharges],
+    ["Total Rooms", totalRooms],
+    ["Room X Nights", roomXNights],
+    ["Cancel/NoShow Count", data.cancelNoShowCount],
+    ["Cancel/NoShow Rev.", data.cancelNoShowRev],
+    ["New Res. Count", data.newResCount],
+    ["New Res. Revenue", data.newResRev],
+    [],
+    ["Daily Statistics", "Revenue", "Total"],
+    ...data.dailyStats.map((d) => [d.label, d.amount, d.amount]),
+    ["Total", data.dailyStatsTotal, data.dailyStatsTotal],
+  ]);
+  summarySheet["!cols"] = [{ wch: 24 }, { wch: 20 }, { wch: 16 }];
+  XLSX.utils.book_append_sheet(wb, summarySheet, "Summary & KPIs");
+
+  const cashierSheet = XLSX.utils.aoa_to_sheet([
+    ["Cashier Report", "Amount", "", "Deposits Taken", "Amount"],
+    ...Array.from(
+      { length: Math.max(data.cashierRows.length, data.depositRows.length) },
+      (_, i) => [
+        data.cashierRows[i]?.type ?? "",
+        data.cashierRows[i]?.amount ?? "",
+        "",
+        data.depositRows[i]?.type ?? "",
+        data.depositRows[i]?.amount ?? "",
+      ]
+    ),
+    ["Total", data.cashierTotal, "", "Total", data.depositTotal],
+  ]);
+  cashierSheet["!cols"] = [
+    { wch: 22 },
+    { wch: 14 },
+    { wch: 4 },
+    { wch: 22 },
+    { wch: 14 },
+  ];
+  XLSX.utils.book_append_sheet(wb, cashierSheet, "Cashier & Deposits");
+
+  const itemsSheet = XLSX.utils.aoa_to_sheet([
+    ["Product / Item", "Category", "Qty", "Amount"],
+    ...data.itemSales.map((it) => [it.product, it.category, it.qty, it.amount]),
+    ["TOTAL", "", data.itemSalesTotalQty, data.itemSalesTotalAmt],
+  ]);
+  itemsSheet["!cols"] = [{ wch: 30 }, { wch: 20 }, { wch: 10 }, { wch: 14 }];
+  XLSX.utils.book_append_sheet(wb, itemsSheet, "Item Sales");
+
+  const appendGuestSheet = (
+    name: string,
+    list: NormalizedRow[],
+    includeRoomType = false
+  ) => {
+    const header = includeRoomType
+      ? ["First Name", "Last Name", "Room Type", "Room", "Total", "Rate", "Occ.", "Arrival", "Departure", "Source"]
+      : ["First Name", "Last Name", "ID Type", "ID No", "Room", "Total", "Rate", "Occ.", "Arrival", "Departure", "Source"];
+    const body = list.map((r) =>
+      includeRoomType
+        ? [
+            String(r.firstname ?? ""),
+            String(r.lastname ?? ""),
+            String(r.roomtype ?? ""),
+            String(r.roomno ?? ""),
+            Number(r.total_amount ?? 0),
+            Number(r.rate ?? 0),
+            Number(r.occupancy ?? 0),
+            formatNaDateShort(String(r.cindate ?? "")),
+            formatNaDateShort(String(r.coutdate ?? "")),
+            String(r.source ?? ""),
+          ]
+        : [
+            String(r.firstname ?? ""),
+            String(r.lastname ?? ""),
+            String(r.id_type ?? ""),
+            String(r.id_no ?? ""),
+            String(r.roomno ?? ""),
+            Number(r.total_amount ?? 0),
+            Number(r.rate ?? 0),
+            Number(r.occupancy ?? 0),
+            formatNaDateShort(String(r.cindate ?? "")),
+            formatNaDateShort(String(r.coutdate ?? "")),
+            String(r.source ?? ""),
+          ]
+    );
+    const ws = XLSX.utils.aoa_to_sheet([header, ...body]);
+    ws["!cols"] = header.map(() => ({ wch: 16 }));
+    XLSX.utils.book_append_sheet(wb, ws, name);
+  };
+
+  appendGuestSheet("In-House Guests", data.inHouseGuests);
+  appendGuestSheet("Next Arrivals", data.nextArrivals);
+  appendGuestSheet("Next Departures", data.nextDepartures);
+  appendGuestSheet("Cancel & NoShow", data.cancelNoShows);
+  appendGuestSheet("New Reservations", data.newReservations, true);
+
+  const out = XLSX.write(wb, { bookType: "xlsx", type: "array" });
+  const blob = new Blob([out], {
+    type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  });
+  triggerDownload(
+    blob,
+    safeFileName(`${payload.propertyCode}-Night-Audit-Report`, "xlsx")
+  );
+}
+
+export function exportNightAuditPdf(payload: ExportPayload) {
+  const data = parseNightAuditRows(payload.rows);
+  const totalRooms = Math.max(
+    data.detectedRooms,
+    data.rentedRooms + data.blockedRooms
+  );
+  const roomXNights = totalRooms * data.periodNights;
+  const revparBase = data.roomCharges > 0 ? data.roomCharges : data.revenue;
+  const revpar = roomXNights > 0 ? Number((revparBase / roomXNights).toFixed(2)) : 0;
+
+  const doc = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4" });
+  const pageW = 595.28;
+  const margin = 32;
+
+  // Blue header bar matching PDF template
+  doc.setFillColor(14, 165, 233);
+  doc.rect(pageW - margin - 240, 26, 240, 22, "F");
+  doc.setTextColor(255);
+  doc.setFontSize(12);
+  doc.text("Night Audit Report", pageW - margin - 12, 41, { align: "right" });
+
+  doc.setTextColor(15, 23, 42);
+  doc.setFontSize(13);
+  doc.text(`${payload.propertyName} (${payload.currency})`, margin, 42);
+  doc.setFontSize(9);
+  doc.setTextColor(71, 85, 105);
+  doc.text(
+    `Starting Date: ${formatNaDateSlash(data.periodStart)}   Ending Date: ${formatNaDateSlash(data.periodEnd)}   Nights: ${data.periodNights}`,
+    margin,
+    60
+  );
+
+  // 12 KPI table (2 rows x 6)
+  autoTable(doc, {
+    startY: 74,
+    margin: { left: margin, right: margin },
+    head: [["In House", "Arrivals", "Departures", "Revenue", "ADR", "REVPAR"]],
+    body: [
+      [
+        String(data.inHouseCount),
+        String(data.arrivalsCount),
+        String(data.departuresCount),
+        data.revenue.toFixed(2),
+        data.adr.toFixed(2),
+        revpar.toFixed(2),
+      ],
+    ],
+    theme: "grid",
+    headStyles: { fillColor: [255, 255, 255], textColor: [15, 23, 42], lineColor: [220, 38, 38], lineWidth: 1, halign: "center", fontSize: 8.5 },
+    bodyStyles: { lineColor: [220, 38, 38], lineWidth: 1, halign: "center", fontStyle: "bold", fontSize: 10 },
+  });
+
+  const lastDoc = doc as unknown as { lastAutoTable?: { finalY?: number } };
+  autoTable(doc, {
+    startY: (lastDoc.lastAutoTable?.finalY ?? 120) + 6,
+    margin: { left: margin, right: margin },
+    head: [["Room Charges", "Room X Nights", "Cancel/NoShow", "Cancel Rev.", "New Res.", "New Res. Rev."]],
+    body: [
+      [
+        data.roomCharges.toFixed(2),
+        String(roomXNights),
+        String(data.cancelNoShowCount),
+        data.cancelNoShowRev.toFixed(2),
+        String(data.newResCount),
+        data.newResRev.toFixed(2),
+      ],
+    ],
+    theme: "grid",
+    headStyles: { fillColor: [255, 255, 255], textColor: [15, 23, 42], lineColor: [220, 38, 38], lineWidth: 1, halign: "center", fontSize: 8 },
+    bodyStyles: { lineColor: [220, 38, 38], lineWidth: 1, halign: "center", fontStyle: "bold", fontSize: 9.5 },
+  });
+
+  autoTable(doc, {
+    startY: (lastDoc.lastAutoTable?.finalY ?? 180) + 14,
+    margin: { left: margin, right: margin },
+    head: [["Daily Statistics", "Revenue", "Total"]],
+    body: [
+      ...data.dailyStats.map((d) => [d.label, d.amount.toFixed(2), d.amount.toFixed(2)]),
+      ["Total", data.dailyStatsTotal.toFixed(2), data.dailyStatsTotal.toFixed(2)],
+    ],
+    headStyles: { fillColor: [186, 230, 253], textColor: [15, 23, 42], fontSize: 8.5 },
+    bodyStyles: { fontSize: 8 },
+  });
+
+  autoTable(doc, {
+    startY: (lastDoc.lastAutoTable?.finalY ?? 260) + 14,
+    margin: { left: margin, right: margin },
+    head: [["Cashier Type", "Amount", "Deposits Type", "Amount"]],
+    body: [
+      ...Array.from(
+        { length: Math.max(data.cashierRows.length, data.depositRows.length, 1) },
+        (_, i) => [
+          data.cashierRows[i]?.type ?? "",
+          data.cashierRows[i] ? data.cashierRows[i].amount.toFixed(2) : "",
+          data.depositRows[i]?.type ?? "",
+          data.depositRows[i] ? data.depositRows[i].amount.toFixed(2) : "",
+        ]
+      ),
+      ["Total", data.cashierTotal.toFixed(2), "Total", data.depositTotal.toFixed(2)],
+    ],
+    headStyles: { fillColor: [199, 210, 254], textColor: [15, 23, 42], fontSize: 8.5 },
+    bodyStyles: { fontSize: 7.5 },
+  });
+
+  if (data.itemSales.length > 0) {
+    autoTable(doc, {
+      startY: (lastDoc.lastAutoTable?.finalY ?? 360) + 14,
+      margin: { left: margin, right: margin },
+      head: [["Item Sales", "Category", "Qty", "Amount"]],
+      body: [
+        ...data.itemSales.map((it) => [it.product, it.category, String(it.qty), it.amount.toFixed(2)]),
+        ["TOTAL", "", String(data.itemSalesTotalQty), data.itemSalesTotalAmt.toFixed(2)],
+      ],
+      headStyles: { fillColor: [226, 232, 240], textColor: [15, 23, 42], fontSize: 8 },
+      bodyStyles: { fontSize: 7.5 },
+    });
+  }
+
+  const addGuestPdfTable = (
+    title: string,
+    list: NormalizedRow[],
+    fillRgb: [number, number, number],
+    includeRoomType = false
+  ) => {
+    doc.addPage();
+    doc.setFontSize(11);
+    doc.setTextColor(15, 23, 42);
+    doc.text(`${title} (${list.length})`, margin, 36);
+    const head = includeRoomType
+      ? [["First Name", "Last Name", "Room Type", "Room", "Total", "Rate", "Occ.", "Arrival", "Departure", "Source"]]
+      : [["First Name", "Last Name", "Room", "Total", "Rate", "Occ.", "Arrival", "Departure", "Source"]];
+    const body =
+      list.length === 0
+        ? [[{ content: "No records", colSpan: head[0].length, styles: { halign: "center" as const } }]]
+        : list.map((r) =>
+            includeRoomType
+              ? [
+                  String(r.firstname ?? ""),
+                  String(r.lastname ?? ""),
+                  String(r.roomtype ?? ""),
+                  String(r.roomno ?? ""),
+                  Number(r.total_amount ?? 0).toFixed(2),
+                  Number(r.rate ?? 0).toFixed(2),
+                  String(r.occupancy ?? 0),
+                  formatNaDateShort(String(r.cindate ?? "")),
+                  formatNaDateShort(String(r.coutdate ?? "")),
+                  String(r.source ?? ""),
+                ]
+              : [
+                  String(r.firstname ?? ""),
+                  String(r.lastname ?? ""),
+                  String(r.roomno ?? ""),
+                  Number(r.total_amount ?? 0).toFixed(2),
+                  Number(r.rate ?? 0).toFixed(2),
+                  String(r.occupancy ?? 0),
+                  formatNaDateShort(String(r.cindate ?? "")),
+                  formatNaDateShort(String(r.coutdate ?? "")),
+                  String(r.source ?? ""),
+                ]
+          );
+    autoTable(doc, {
+      startY: 46,
+      margin: { left: margin, right: margin },
+      head,
+      body,
+      headStyles: { fillColor: fillRgb, textColor: [15, 23, 42], fontSize: 7.5 },
+      bodyStyles: { fontSize: 7 },
+    });
+  };
+
+  addGuestPdfTable("In-House guest list", data.inHouseGuests, [199, 210, 254]);
+  addGuestPdfTable("Next Days Arrivals", data.nextArrivals, [167, 243, 208]);
+  addGuestPdfTable("Next Days Departures", data.nextDepartures, [254, 205, 211]);
+  addGuestPdfTable("Cancellations & NoShows", data.cancelNoShows, [254, 240, 138]);
+  addGuestPdfTable("New Reservations", data.newReservations, [254, 205, 211], true);
+
+  doc.save(safeFileName(`${payload.propertyCode}-Night-Audit-Report`, "pdf"));
+}
+
+export function exportBreakfastXlsx(payload: ExportPayload) {
+  const wb = XLSX.utils.book_new();
+  const bfDate = String(payload.rows[0]?.breakfast_date ?? "");
+  const title = `List Breakfast Breakdown ${formatBfTitleDate(bfDate)}`;
+
+  const sheetData: (string | number)[][] = [
+    [title],
+    [],
+    ["Name", "Room Nº", "Real of Pax", "", "Breakfast Include", "", "Nationality", "Company", "Checking Out"],
+    ["", "", "Adult", "Kid", "Adult", "Kid", "", "", ""],
+  ];
+
+  let realA = 0, realK = 0, bfA = 0, bfK = 0;
+  for (const r of payload.rows) {
+    const occ = Boolean(r.is_occupied);
+    const ra = occ ? Number(r.real_adult ?? 0) : 0;
+    const rk = occ ? Number(r.real_kid ?? 0) : 0;
+    const ba = occ ? Number(r.bf_adult ?? 0) : 0;
+    const bk = occ ? Number(r.bf_kid ?? 0) : 0;
+    realA += ra; realK += rk; bfA += ba; bfK += bk;
+    const promo = String(r.promo_note ?? "").trim();
+    const company = occ
+      ? `${String(r.company ?? "")}${promo ? ` (${promo})` : ""}`
+      : "";
+    sheetData.push([
+      occ ? String(r.guest_name ?? "") : "",
+      String(r.roomno ?? ""),
+      ra || "",
+      rk || "",
+      occ ? (ba || (bk === 0 ? "RO" : "")) : "",
+      bk || "",
+      occ ? String(r.nationality ?? "") : "",
+      company,
+      occ ? formatBfCheckout(String(r.coutdate ?? "")) : "",
+    ]);
+  }
+  sheetData.push(["", "TOTAL", realA, realK, bfA, bfK, "", "", ""]);
+
+  const ws = XLSX.utils.aoa_to_sheet(sheetData);
+  ws["!merges"] = [
+    { s: { r: 0, c: 0 }, e: { r: 0, c: 8 } },
+    { s: { r: 2, c: 0 }, e: { r: 3, c: 0 } },
+    { s: { r: 2, c: 1 }, e: { r: 3, c: 1 } },
+    { s: { r: 2, c: 2 }, e: { r: 2, c: 3 } },
+    { s: { r: 2, c: 4 }, e: { r: 2, c: 5 } },
+    { s: { r: 2, c: 6 }, e: { r: 3, c: 6 } },
+    { s: { r: 2, c: 7 }, e: { r: 3, c: 7 } },
+    { s: { r: 2, c: 8 }, e: { r: 3, c: 8 } },
+  ];
+  ws["!cols"] = [
+    { wch: 24 }, { wch: 10 }, { wch: 8 }, { wch: 8 },
+    { wch: 8 }, { wch: 8 }, { wch: 14 }, { wch: 22 }, { wch: 14 },
+  ];
+  XLSX.utils.book_append_sheet(wb, ws, "Breakfast Breakdown");
+
+  const out = XLSX.write(wb, { bookType: "xlsx", type: "array" });
+  const blob = new Blob([out], {
+    type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  });
+  triggerDownload(
+    blob,
+    safeFileName(`${payload.propertyCode}-Breakfast-Breakdown-${bfDate}`, "xlsx")
+  );
+}
+
+export function exportBreakfastPdf(payload: ExportPayload) {
+  const bfDate = String(payload.rows[0]?.breakfast_date ?? "");
+  const title = `List Breakfast Break down ${formatBfTitleDate(bfDate)}`;
+  const doc = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4" });
+  const pageW = 595.28;
+
+  doc.setFontSize(14);
+  doc.setTextColor(15, 23, 42);
+  doc.setFont("helvetica", "bold");
+  doc.text(title, pageW / 2, 40, { align: "center" });
+
+  let realA = 0, realK = 0, bfA = 0, bfK = 0;
+  const body: (
+    | string
+    | {
+        content: string;
+        colSpan?: number;
+        styles?: {
+          fontStyle?: "bold" | "normal";
+          fillColor?: [number, number, number];
+          lineWidth?: number;
+        };
+      }
+  )[][] = payload.rows.map((r) => {
+    const occ = Boolean(r.is_occupied);
+    const ra = occ ? Number(r.real_adult ?? 0) : 0;
+    const rk = occ ? Number(r.real_kid ?? 0) : 0;
+    const ba = occ ? Number(r.bf_adult ?? 0) : 0;
+    const bk = occ ? Number(r.bf_kid ?? 0) : 0;
+    realA += ra; realK += rk; bfA += ba; bfK += bk;
+    const promo = String(r.promo_note ?? "").trim();
+    const companyText = occ
+      ? `${String(r.company ?? "")}${promo ? `\n${promo}` : ""}`
+      : "";
+    const outBold = Boolean(r.is_checking_out);
+    return [
+      occ ? String(r.guest_name ?? "") : "",
+      { content: String(r.roomno ?? ""), styles: { fontStyle: "bold" as const } },
+      ra > 0 ? String(ra) : "",
+      rk > 0 ? String(rk) : "",
+      occ ? (ba > 0 ? String(ba) : bk === 0 ? "RO" : "") : "",
+      bk > 0 ? String(bk) : "",
+      occ ? String(r.nationality ?? "") : "",
+      { content: companyText, styles: { fontStyle: promo ? ("bold" as const) : ("normal" as const) } },
+      {
+        content: occ ? formatBfCheckout(String(r.coutdate ?? "")) : "",
+        styles: { fontStyle: outBold ? ("bold" as const) : ("normal" as const) },
+      },
+    ];
+  });
+
+  body.push([
+    { content: "", colSpan: 2, styles: { fillColor: [255, 255, 255], lineWidth: 0 } } as never,
+    { content: String(realA), styles: { fontStyle: "bold" as const, fillColor: [244, 176, 132] } },
+    { content: String(realK), styles: { fontStyle: "bold" as const, fillColor: [244, 176, 132] } },
+    { content: String(bfA), styles: { fontStyle: "bold" as const, fillColor: [244, 176, 132] } },
+    { content: String(bfK), styles: { fontStyle: "bold" as const, fillColor: [244, 176, 132] } },
+    { content: "", colSpan: 3, styles: { fillColor: [255, 255, 255], lineWidth: 0 } } as never,
+  ]);
+
+  autoTable(doc, {
+    startY: 54,
+    margin: { left: 24, right: 24 },
+    head: [
+      [
+        { content: "Name", rowSpan: 2 },
+        { content: "Room Nº", rowSpan: 2 },
+        { content: "Real of Pax", colSpan: 2 },
+        { content: "Breakfast Include", colSpan: 2 },
+        { content: "Nationality", rowSpan: 2 },
+        { content: "Company", rowSpan: 2 },
+        { content: "Checking Out", rowSpan: 2 },
+      ],
+      ["Adult", "Kid", "Adult", "Kid"],
+    ],
+    body,
+    theme: "grid",
+    styles: {
+      fontSize: 8.5,
+      cellPadding: 3.5,
+      halign: "center",
+      valign: "middle",
+      lineColor: [0, 0, 0],
+      lineWidth: 0.7,
+      textColor: [0, 0, 0],
+    },
+    headStyles: {
+      fillColor: [255, 255, 255],
+      textColor: [0, 0, 0],
+      fontStyle: "bold",
+      lineColor: [0, 0, 0],
+      lineWidth: 1,
+    },
+  });
+
+  doc.save(
+    safeFileName(`${payload.propertyCode}-Breakfast-Breakdown-${bfDate}`, "pdf")
+  );
 }

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isAdminAuthorized } from "@/lib/admin-auth";
 import { verifyClientPortalToken } from "@/lib/client-access";
 import { unsealJson } from "@/lib/crypto";
 import {
@@ -40,6 +41,11 @@ export async function POST(req: NextRequest) {
         );
       }
       resolvedPropertyId = grant.propertyId;
+    } else if (!body.sealedProperty && !isAdminAuthorized(req)) {
+      return NextResponse.json(
+        { error: "Admin sign-in or valid client portal link required." },
+        { status: 401 }
+      );
     }
 
     if (
@@ -99,7 +105,7 @@ export async function POST(req: NextRequest) {
       startDate: body.startDate || undefined,
       endDate: body.endDate || undefined,
       dateField: body.dateField || undefined,
-      maxPages: body.maxPages ?? 8,
+      maxPages: body.maxPages ?? 12,
       forceRefresh: Boolean(body.forceRefresh),
     });
 

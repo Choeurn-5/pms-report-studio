@@ -10,7 +10,9 @@ export type CombinedDatasetKey =
   | "combined_reservations"
   | "combined_shifts"
   | "combined_daily"
-  | "pos_checks";
+  | "pos_checks"
+  | "night_audit"
+  | "breakfast_breakdown";
 
 export type DatasetKey = RawDatasetKey | CombinedDatasetKey;
 
@@ -180,4 +182,63 @@ export interface StorageHealth {
   envSeededCount: number;
   firestoreConfigured?: boolean;
   firestoreError?: string;
+}
+
+export type ScheduleFrequency = "daily" | "weekly" | "monthly";
+export type ScheduleChannel = "telegram" | "email" | "both";
+export type ScheduleDateMode =
+  | "yesterday"
+  | "today"
+  | "last_7_days"
+  | "last_month"
+  | "this_month";
+
+export interface ReportSchedule {
+  id: string;
+  name: string;
+  propertyId: string;
+  templateId: string;
+  enabled: boolean;
+  frequency: ScheduleFrequency;
+  timeOfDay: string; // "HH:MM" in 24h format in schedule timezone
+  dayOfWeek?: number; // 0 = Sun ... 6 = Sat (weekly only)
+  dayOfMonth?: number; // 1 ... 28 (monthly only)
+  timezone: string; // default "Asia/Phnom_Penh"
+  dateRangeMode: ScheduleDateMode;
+  channel: ScheduleChannel;
+  telegramChatIds: string[];
+  emailRecipients: string[];
+  includePdf: boolean;
+  includeLink: boolean;
+  lastSentAt?: string;
+  lastPeriodKey?: string;
+  lastStatus?: "success" | "partial" | "error";
+  lastError?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DeliverySettings {
+  telegramBotTokenEncrypted?: string;
+  smtpHost?: string;
+  smtpPort?: number;
+  smtpSecure?: boolean;
+  smtpUser?: string;
+  smtpPassEncrypted?: string;
+  smtpFrom?: string;
+  cronSecretEncrypted?: string;
+  updatedAt?: string;
+}
+
+export interface DeliveryChannelStatus {
+  telegramConfigured: boolean;
+  telegramSource?: "admin" | "env" | "none";
+  smtpConfigured: boolean;
+  smtpSource?: "admin" | "env" | "none";
+  smtpHost?: string;
+  smtpPort?: number;
+  smtpSecure?: boolean;
+  smtpUser?: string;
+  smtpFrom?: string;
+  cronSecretConfigured: boolean;
 }

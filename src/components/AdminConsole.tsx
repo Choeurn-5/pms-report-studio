@@ -23,6 +23,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { SchedulesPanel } from "@/components/SchedulesPanel";
 import {
   loadBrowserProperties,
   loadBrowserTemplates,
@@ -89,9 +90,9 @@ const EMPTY_DRAFT: PropertyDraft = {
 };
 
 export function AdminConsole() {
-  const [tab, setTab] = useState<"properties" | "templates" | "deployment">(
-    "properties"
-  );
+  const [tab, setTab] = useState<
+    "properties" | "templates" | "schedules" | "deployment"
+  >("properties");
   const [properties, setProperties] = useState<PublicPropertyConfig[]>([]);
   const [templates, setTemplates] = useState<ReportTemplate[]>([]);
   const [health, setHealth] = useState<StorageHealth | null>(null);
@@ -571,18 +572,9 @@ export function AdminConsole() {
           </div>
 
           {health?.adminAuthEnabled && (
-            <div className="flex items-center gap-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 h-9">
-              <KeyRound className="h-3.5 w-3.5 text-[var(--accent)]" />
-              <input
-                type="password"
-                placeholder="Admin passcode..."
-                value={adminPasscode}
-                onChange={(e) => {
-                  setAdminPasscode(e.target.value);
-                  sessionStorage.setItem("studio_admin_passcode", e.target.value);
-                }}
-                className="bg-transparent text-xs focus:outline-none w-36"
-              />
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-3 py-1.5 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+              <KeyRound className="h-3 w-3 shrink-0" aria-hidden="true" />
+              <span>Admin Session Active</span>
             </div>
           )}
         </div>
@@ -638,7 +630,7 @@ export function AdminConsole() {
         )}
 
         {/* Navigation Tabs */}
-        <div className="grid grid-cols-3 sm:flex sm:items-center gap-1 border-b border-[var(--border-subtle)]">
+        <div className="grid grid-cols-2 sm:flex sm:items-center gap-1 border-b border-[var(--border-subtle)]">
           {[
             {
               id: "properties",
@@ -649,6 +641,11 @@ export function AdminConsole() {
               id: "templates",
               shortLabel: `Reports (${templates.length})`,
               label: `Report Templates (${templates.length})`,
+            },
+            {
+              id: "schedules",
+              shortLabel: "Auto Send",
+              label: "Auto Send (Schedules)",
             },
             {
               id: "deployment",
@@ -913,6 +910,12 @@ export function AdminConsole() {
               ))}
             </div>
           </div>
+        ) : tab === "schedules" ? (
+          <SchedulesPanel
+            properties={properties}
+            templates={templates}
+            showToast={showToast}
+          />
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-3">
@@ -963,7 +966,7 @@ export function AdminConsole() {
                     InnGenius passwords stored in Firestore.
                   </li>
                   <li>
-                    Optionally set <code>ADMIN_PASSWORD</code> to lock admin edits, and
+                    Set <code>ADMIN_EMAIL</code> and <code>ADMIN_PASSWORD</code> to lock admin login, and
                     share <code>/portal?property=...</code> links with your clients.
                   </li>
                 </ol>

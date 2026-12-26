@@ -56,6 +56,12 @@ export async function GET(req: NextRequest) {
   }
 
   if (singlePropertyId) {
+    if (!isAdminAuthorized(req)) {
+      return NextResponse.json(
+        { error: "Authentication required. Use your private hotel portal link or sign in as admin." },
+        { status: 401 }
+      );
+    }
     const matched = store.properties.find(
       (p) => p.id === singlePropertyId && p.enabled
     );
@@ -64,6 +70,13 @@ export async function GET(req: NextRequest) {
       health,
       scoped: true,
     });
+  }
+
+  if (!isAdminAuthorized(req)) {
+    return NextResponse.json(
+      { error: "Admin sign-in required." },
+      { status: 401 }
+    );
   }
 
   const enabledOnly = req.nextUrl.searchParams.get("enabledOnly") === "1";

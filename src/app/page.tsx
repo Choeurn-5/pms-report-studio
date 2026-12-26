@@ -1,5 +1,7 @@
 import { Suspense } from "react";
+import { redirect } from "next/navigation";
 import { ReportWorkspace } from "@/components/ReportWorkspace";
+import { getServerAdminSession } from "@/lib/admin-auth";
 
 async function StudioEntry({
   searchParams,
@@ -11,6 +13,10 @@ async function StudioEntry({
     r?: string;
   }>;
 }) {
+  const session = await getServerAdminSession();
+  if (!session) {
+    redirect("/login");
+  }
   const params = await searchParams;
   return (
     <ReportWorkspace
