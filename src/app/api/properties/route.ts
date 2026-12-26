@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAdminAuthorized } from "@/lib/admin-auth";
+import { verifyClientPortalToken } from "@/lib/client-access";
 import { encryptSecret, unsealJson } from "@/lib/crypto";
 import { readStore, toPublicProperty, writeStore } from "@/lib/storage";
 import type { DatasetKey, PropertyConfig } from "@/types/pms";
@@ -27,6 +28,44 @@ function extractCleanPid(raw: string): string {
 
 export async function GET(req: NextRequest) {
   const { store, health } = await readStore();
+  const clientToken = req.nextUrl.searchParams.get("clientToken");
+  const singlePropertyId = req.nextUrl.searchParams.get("propertyId");
+
+  if (clientToken) {
+    const grant = verifyClientPortalToken(clientToken);
+    if (!grant) {
+      return NextResponse.json(
+        { error: "Invalid or expired client portal link." },
+        { status: 403 }
+      );
+    }
+    const matched = store.properties.find(
+      (p) => p.id === grant.propertyId && p.enabled
+    );
+    if (!matched) {
+      return NextResponse.json(
+        { error: "This hotel portal is unavailable or disabled." },
+        { status: 404 }
+      );
+    }
+    return NextResponse.json({
+      properties: [toPublicProperty(matched)],
+      health,
+      scoped: true,
+    });
+  }
+
+  if (singlePropertyId) {
+    const matched = store.properties.find(
+      (p) => p.id === singlePropertyId && p.enabled
+    );
+    return NextResponse.json({
+      properties: matched ? [toPublicProperty(matched)] : [],
+      health,
+      scoped: true,
+    });
+  }
+
   const enabledOnly = req.nextUrl.searchParams.get("enabledOnly") === "1";
   const list = enabledOnly
     ? store.properties.filter((p) => p.enabled)

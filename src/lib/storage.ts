@@ -1,6 +1,7 @@
 import fs from "fs/promises";
 import path from "path";
 import type { Firestore } from "firebase-admin/firestore";
+import { createClientPortalToken } from "@/lib/client-access";
 import { encryptSecret, sealJson } from "@/lib/crypto";
 import { DEFAULT_REPORT_TEMPLATES } from "@/lib/datasets";
 import { getAdminFirestore, isFirestoreConfigured } from "@/lib/firebase-admin";
@@ -188,6 +189,15 @@ function mergeWithDefaults(raw: StudioStore | null): StudioStore {
   }
 
   const existingIds = new Set(baseTemplates.map((t) => t.id));
+  if (!existingIds.has("tpl-pos-check-detail")) {
+    const posTpl = DEFAULT_REPORT_TEMPLATES.find(
+      (t) => t.id === "tpl-pos-check-detail"
+    );
+    if (posTpl) {
+      baseTemplates = [posTpl, ...baseTemplates];
+      existingIds.add(posTpl.id);
+    }
+  }
   const hasIgCatalog = baseTemplates.some((t) => t.id.startsWith("tpl-ig-"));
   if (!hasIgCatalog) {
     const igDefaults = DEFAULT_REPORT_TEMPLATES.filter(
@@ -291,6 +301,7 @@ export function toPublicProperty(
     baseUrl: p.baseUrl,
     username: p.username,
     hasPassword: Boolean(p.passwordEncrypted),
+    clientToken: createClientPortalToken(p.id),
     sealedToken: options?.includeSealed ? sealJson(p) : undefined,
     source: options?.source,
     currency: p.currency,

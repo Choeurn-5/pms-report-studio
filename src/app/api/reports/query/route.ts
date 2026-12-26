@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { verifyClientPortalToken } from "@/lib/client-access";
 import { unsealJson } from "@/lib/crypto";
 import {
   COMBINED_DATASET_REQUIREMENTS,
@@ -13,6 +14,7 @@ export async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as {
       propertyId?: string;
+      clientToken?: string;
       sealedProperty?: string;
       dataset?: DatasetKey;
       startDate?: string;
@@ -22,20 +24,38 @@ export async function POST(req: NextRequest) {
       forceRefresh?: boolean;
     };
 
+    let resolvedPropertyId = body.propertyId;
+    if (body.clientToken) {
+      const grant = verifyClientPortalToken(body.clientToken);
+      if (!grant) {
+        return NextResponse.json(
+          { error: "Invalid or expired client portal token." },
+          { status: 403 }
+        );
+      }
+      if (resolvedPropertyId && resolvedPropertyId !== grant.propertyId) {
+        return NextResponse.json(
+          { error: "Access denied: client link is locked to a single hotel." },
+          { status: 403 }
+        );
+      }
+      resolvedPropertyId = grant.propertyId;
+    }
+
     if (
-      (!body.propertyId && !body.sealedProperty) ||
+      (!resolvedPropertyId && !body.sealedProperty) ||
       !body.dataset ||
       !(body.dataset in DATASET_DEFINITIONS)
     ) {
       return NextResponse.json(
-        { error: "propertyId (or sealed token) and valid dataset are required." },
+        { error: "propertyId (or client/sealed token) and valid dataset are required." },
         { status: 400 }
       );
     }
 
     const { store } = await readStore();
-    let property: PropertyConfig | undefined = body.propertyId
-      ? store.properties.find((p) => p.id === body.propertyId)
+    let property: PropertyConfig | undefined = resolvedPropertyId
+      ? store.properties.find((p) => p.id === resolvedPropertyId)
       : undefined;
 
     if (!property && body.sealedProperty) {

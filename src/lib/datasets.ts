@@ -34,6 +34,7 @@ export const COMBINED_DATASET_REQUIREMENTS: Record<CombinedDatasetKey, RawDatase
   ],
   combined_shifts: ["shift_activations", "paymentsdb"],
   combined_daily: ["reservationdetaileddb", "chargesdb", "paymentsdb"],
+  pos_checks: ["chargesdb", "paymentsdb", "FullProductList", "reservationdetaileddb"],
 };
 
 export function isCombinedDataset(key: DatasetKey): key is CombinedDatasetKey {
@@ -41,7 +42,8 @@ export function isCombinedDataset(key: DatasetKey): key is CombinedDatasetKey {
     key === "combined_ledger" ||
     key === "combined_reservations" ||
     key === "combined_shifts" ||
-    key === "combined_daily"
+    key === "combined_daily" ||
+    key === "pos_checks"
   );
 }
 
@@ -517,6 +519,46 @@ export const DATASET_DEFINITIONS: Record<DatasetKey, DatasetDefinition> = {
       { key: "charges_vs_cash_variance", label: "Charges - Net Cash", type: "currency", defaultVisible: false, aggregatable: true },
     ],
   },
+
+  pos_checks: {
+    key: "pos_checks",
+    name: "POS Check Detail (Bills per Day)",
+    shortName: "POS Checks",
+    description:
+      "POS-only bill-by-bill check ledger grouped by Folio/Check # with item codes, quantities, unit prices, discounts, tax-inclusive extended amounts, settlement/Bill-to-Room lines, and daily check totals.",
+    defaultDateField: "check_date",
+    dateFields: [{ key: "check_date", label: "Check / Bill Date" }],
+    fields: [
+      { key: "check_no", label: "Check #", type: "number", defaultVisible: true, filterable: true, groupable: true },
+      { key: "daily_check_no", label: "Day Check #", type: "number", defaultVisible: false, filterable: true },
+      { key: "folio_id", label: "Folio ID", type: "number", defaultVisible: false, filterable: true, groupable: true },
+      { key: "line_type", label: "Line Type", type: "badge", defaultVisible: false, filterable: true, groupable: true },
+      { key: "item_code", label: "Item", type: "string", defaultVisible: true, filterable: true },
+      { key: "description", label: "Description", type: "string", defaultVisible: true, filterable: true },
+      { key: "check_date", label: "Date", type: "date", defaultVisible: true, filterable: true, groupable: true },
+      { key: "check_time", label: "Time", type: "string", defaultVisible: true, filterable: true },
+      { key: "qty", label: "Quantity", type: "number", defaultVisible: true, aggregatable: true },
+      { key: "unit_price", label: "Price", type: "currency", defaultVisible: true },
+      { key: "discounts", label: "Discounts", type: "currency", defaultVisible: true, aggregatable: true },
+      { key: "extended_amt", label: "Extended Amt", type: "currency", defaultVisible: true, aggregatable: true },
+      { key: "base_amount", label: "Subtotal (Excl. Tax)", type: "currency", defaultVisible: false, aggregatable: true },
+      { key: "tax_amount", label: "Tax", type: "currency", defaultVisible: false, aggregatable: true },
+      { key: "item_sales_amount", label: "Item Sales", type: "currency", defaultVisible: false, aggregatable: true },
+      { key: "check_total", label: "Check Total", type: "currency", defaultVisible: false },
+      { key: "employee", label: "Employee", type: "string", defaultVisible: false, filterable: true, groupable: true },
+      { key: "guest_count", label: "Guest Count", type: "number", defaultVisible: false },
+      { key: "room_no", label: "Room #", type: "string", defaultVisible: false, filterable: true, groupable: true },
+      { key: "guest_name", label: "Guest Name", type: "string", defaultVisible: false, filterable: true },
+      { key: "bill_type", label: "Bill Type", type: "badge", defaultVisible: false, filterable: true, groupable: true },
+      { key: "settlement_method", label: "Settlement", type: "badge", defaultVisible: false, filterable: true, groupable: true },
+      { key: "pos_point_name", label: "POS Outlet", type: "badge", defaultVisible: false, filterable: true, groupable: true },
+      { key: "category_name", label: "Category", type: "badge", defaultVisible: false, filterable: true, groupable: true },
+      { key: "product_id", label: "Product ID", type: "number", defaultVisible: false, filterable: true },
+      { key: "product_code", label: "Product Code", type: "string", defaultVisible: false, filterable: true },
+      { key: "product_name", label: "Product Name", type: "string", defaultVisible: false, filterable: true },
+      { key: "reservation_id", label: "Reservation ID", type: "number", defaultVisible: false, filterable: true },
+    ],
+  },
 };
 
 export const DATASET_LIST: DatasetDefinition[] = Object.values(DATASET_DEFINITIONS);
@@ -681,6 +723,7 @@ export function inferFieldSourceGroup(dataset: DatasetKey, key: string): string 
   if (dataset === "FullProductList") return "Products";
   if (dataset === "chargesdb") return "Charges";
   if (dataset === "shift_activations") return "Shifts";
+  if (dataset === "pos_checks") return "POS Checks";
 
   if (dataset === "combined_daily") {
     if (
@@ -1815,6 +1858,425 @@ export function buildCombinedShiftRows(input: {
   });
 }
 
+function extractHms(timestamp: string): string {
+  const m = timestamp.match(/T(\d{2}:\d{2}:\d{2})/) || timestamp.match(/\s(\d{2}:\d{2}:\d{2})/);
+  return m ? m[1] : "";
+}
+
+export function buildPosCheckRows(input: {
+  charges: NormalizedRow[];
+  payments: NormalizedRow[];
+  products: NormalizedRow[];
+  reservations: NormalizedRow[];
+  startDate?: string;
+  endDate?: string;
+}): NormalizedRow[] {
+  // 1. Deduplicate charges & payments (prevents InnGenius page-boundary duplicates)
+  const seenCharges = new Set<string>();
+  const uniqueCharges: NormalizedRow[] = [];
+  for (const c of input.charges) {
+    const key = `${c.id}|${c.typeofcharge}|${c.tax_id ?? ""}|${c.folioitem_id}|${c.amount}|${c.tax}|${c.product}`;
+    if (seenCharges.has(key)) continue;
+    seenCharges.add(key);
+    uniqueCharges.push(c);
+  }
+
+  const seenPayments = new Set<string>();
+  const uniquePayments: NormalizedRow[] = [];
+  for (const p of input.payments) {
+    const key = `${p.id}`;
+    if (seenPayments.has(key)) continue;
+    seenPayments.add(key);
+    uniquePayments.push(p);
+  }
+
+  // 2. Build lookup indexes
+  const resById = new Map<number, NormalizedRow>();
+  for (const r of input.reservations) {
+    const id = Number(r.id);
+    if (id > 0) resById.set(id, r);
+  }
+
+  const prodsByName = new Map<string, NormalizedRow[]>();
+  for (const pr of input.products) {
+    const name = String(pr.product_name ?? "").trim().toLowerCase();
+    if (!name) continue;
+    const list = prodsByName.get(name) ?? [];
+    list.push(pr);
+    prodsByName.set(name, list);
+  }
+
+  const pickBestProduct = (
+    nameKey: string,
+    baseUnit: number,
+    inclUnit: number
+  ): NormalizedRow | undefined => {
+    const candidates = prodsByName.get(nameKey);
+    if (!candidates || candidates.length === 0) return undefined;
+    if (candidates.length === 1) return candidates[0];
+    let best = candidates[0];
+    let bestDiff = Number.POSITIVE_INFINITY;
+    for (const c of candidates) {
+      const px = Number(c.price_excluding_tax ?? 0);
+      const pi = Number(c.price_including_percentage_tax ?? 0);
+      const diff = Math.min(
+        Math.abs(px - baseUnit),
+        Math.abs(pi - inclUnit),
+        Math.abs(px - inclUnit),
+        Math.abs(pi - baseUnit)
+      );
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        best = c;
+      }
+    }
+    return best;
+  };
+
+  // 3. Group POS-only charges (folio_id > 0) by folio_id
+  const chargesByFolio = new Map<number, NormalizedRow[]>();
+  for (const c of uniqueCharges) {
+    const fid = Number(c.folio_id) || 0;
+    if (fid <= 0) continue;
+    const list = chargesByFolio.get(fid) ?? [];
+    list.push(c);
+    chargesByFolio.set(fid, list);
+  }
+
+  const paymentsByFolio = new Map<number, NormalizedRow[]>();
+  for (const p of uniquePayments) {
+    const fid = Number(p.folio_id) || 0;
+    if (fid <= 0) continue;
+    const list = paymentsByFolio.get(fid) ?? [];
+    list.push(p);
+    paymentsByFolio.set(fid, list);
+  }
+
+  interface FolioBuild {
+    folioId: number;
+    checkDate: string;
+    checkTime: string;
+    employee: string;
+    reservationId: number;
+    roomNo: string;
+    guestName: string;
+    guestCount: number;
+    billType: string;
+    settlementMethod: string;
+    checkTotal: number;
+    itemLines: {
+      folioItemId: number;
+      itemCode: string;
+      description: string;
+      productId: number;
+      productCode: string;
+      productName: string;
+      posPointName: string;
+      categoryName: string;
+      qty: number;
+      unitPrice: number;
+      discounts: number;
+      baseAmount: number;
+      taxAmount: number;
+      extendedAmt: number;
+      time: string;
+    }[];
+    settlementLines: {
+      itemCode: string;
+      description: string;
+      extendedAmt: number;
+      time: string;
+    }[];
+  }
+
+  const folios: FolioBuild[] = [];
+
+  for (const [folioId, fCharges] of chargesByFolio.entries()) {
+    const fPayments = paymentsByFolio.get(folioId) ?? [];
+
+    // Resolve check date (prefer chargedate, fallback to payment date_day)
+    const chargeDate =
+      fCharges
+        .map((c) => extractYmd(c.chargedate))
+        .find((d): d is string => Boolean(d)) ??
+      fPayments
+        .map((p) => extractYmd(p.date_day))
+        .find((d): d is string => Boolean(d)) ??
+      "";
+
+    if (input.startDate && (!chargeDate || chargeDate < input.startDate)) continue;
+    if (input.endDate && (!chargeDate || chargeDate > input.endDate)) continue;
+
+    // Group charges by folioitem_id (combines base item row + percentage tax rows into 1 line item)
+    const itemBuckets = new Map<
+      number,
+      {
+        folioItemId: number;
+        product: string;
+        baseAmount: number;
+        taxAmount: number;
+        qty: number;
+        dateCreated: string;
+        staff: string;
+      }
+    >();
+
+    let reservationId = 0;
+    let fallbackStaff = "";
+
+    for (const c of fCharges) {
+      const rId = Number(c.reservation_id) || 0;
+      if (rId > 0 && reservationId === 0) reservationId = rId;
+      const st = String(c.staff_user ?? "").trim();
+      if (st && st !== "—" && !fallbackStaff) fallbackStaff = st;
+
+      const fiId = Number(c.folioitem_id) || Number(c.id) || 0;
+      const isTax = String(c.typeofcharge ?? "").toLowerCase().includes("tax");
+      const amt = Number(c.amount ?? 0);
+      const q = Number(c.qty ?? 0);
+
+      const bucket = itemBuckets.get(fiId) ?? {
+        folioItemId: fiId,
+        product: String(c.product ?? "").trim() || "POS Item",
+        baseAmount: 0,
+        taxAmount: 0,
+        qty: 0,
+        dateCreated: String(c.datecreated ?? ""),
+        staff: st,
+      };
+
+      if (isTax) {
+        bucket.taxAmount += amt;
+      } else {
+        bucket.baseAmount += amt;
+        if (q !== 0) bucket.qty += q;
+        const prodName = String(c.product ?? "").trim();
+        if (prodName) bucket.product = prodName;
+      }
+      if (!bucket.dateCreated && c.datecreated) {
+        bucket.dateCreated = String(c.datecreated);
+      }
+      itemBuckets.set(fiId, bucket);
+    }
+
+    const payTime =
+      fPayments.map((p) => extractHms(String(p.date ?? ""))).find(Boolean) ?? "";
+    const chargeTime =
+      Array.from(itemBuckets.values())
+        .map((b) => extractHms(b.dateCreated))
+        .find(Boolean) ?? "";
+    const checkTime = payTime || chargeTime || "00:00:00";
+
+    const payStaff =
+      fPayments
+        .map((p) => String(p.staff_user ?? "").trim())
+        .find((s) => Boolean(s) && s !== "—") ?? "";
+    const employee = payStaff || fallbackStaff || "—";
+
+    const res = reservationId > 0 ? resById.get(reservationId) : undefined;
+    const rawRoom = String(res?.roomno ?? "").trim();
+    const roomNo = rawRoom && rawRoom !== "-" ? rawRoom : "";
+    const guestName = String(res?.guest_name ?? "").trim();
+    const guestCount = res ? Number(res.total_guests ?? 0) : 0;
+
+    // Sort items chronologically within the bill
+    const sortedItems = Array.from(itemBuckets.values()).sort(
+      (a, b) => a.folioItemId - b.folioItemId
+    );
+
+    const itemLines: FolioBuild["itemLines"] = [];
+    let checkTotalRaw = 0;
+
+    for (const b of sortedItems) {
+      const qty = b.qty !== 0 ? Number(b.qty.toFixed(2)) : b.baseAmount !== 0 ? 1 : 0;
+      const baseAmount = Number(b.baseAmount.toFixed(2));
+      const taxAmount = Number(b.taxAmount.toFixed(2));
+      const rawTotal = b.baseAmount + b.taxAmount;
+      const extendedAmt = Number(rawTotal.toFixed(2));
+      const discounts = rawTotal < 0 ? Number(Math.abs(rawTotal).toFixed(2)) : 0;
+      const absQty = Math.abs(qty) > 0 ? Math.abs(qty) : 1;
+      const unitPrice = Number((extendedAmt / absQty).toFixed(2));
+      checkTotalRaw += rawTotal;
+
+      const matchedProd = pickBestProduct(
+        b.product.toLowerCase(),
+        Math.abs(b.baseAmount) / absQty,
+        Math.abs(rawTotal) / absQty
+      );
+      const productId = Number(matchedProd?.product_id ?? 0);
+      const productCode = String(matchedProd?.product_code ?? "").trim();
+      const posPointName = String(matchedProd?.pos_point_name ?? "").trim() || "POS";
+      const categoryName = String(matchedProd?.category_name ?? "").trim() || "Uncategorized";
+
+      itemLines.push({
+        folioItemId: b.folioItemId,
+        itemCode: productCode || `#${b.folioItemId}`,
+        description: b.product,
+        productId,
+        productCode,
+        productName: b.product,
+        posPointName,
+        categoryName,
+        qty,
+        unitPrice,
+        discounts,
+        baseAmount,
+        taxAmount,
+        extendedAmt,
+        time: payTime || extractHms(b.dateCreated) || checkTime,
+      });
+    }
+
+    const checkTotal = Number(checkTotalRaw.toFixed(2));
+
+    // Build settlement / tender lines matching legacy POS check layout
+    const settlementLines: FolioBuild["settlementLines"] = [];
+    let billType = reservationId > 0 && fPayments.length === 0 ? "Bill to Room" : "POS Walk-In";
+    let settlementMethod = "Open / Unpaid";
+
+    if (fPayments.length > 0) {
+      const methods: string[] = [];
+      for (const p of fPayments) {
+        const payAmt = Number(
+          (
+            Number(p.collect ?? 0) +
+            Number(p.deposit ?? 0) -
+            Number(p.withdraw ?? 0)
+          ).toFixed(2)
+        );
+        const method = String(p.paytype ?? "").trim() || "POS Payment";
+        methods.push(method);
+        const isFoc = /foc|comp|free/i.test(method);
+        const isDb = /direct\s*bill|city\s*ledger/i.test(method);
+        const code = isFoc ? "!FOC" : isDb ? "!DB" : "!PAY";
+        const desc = isFoc ? `${method} (Complementary)` : method;
+        settlementLines.push({
+          itemCode: code,
+          description: desc,
+          extendedAmt: Number((-payAmt).toFixed(2)),
+          time: extractHms(String(p.date ?? "")) || checkTime,
+        });
+      }
+      settlementMethod = Array.from(new Set(methods)).join(", ");
+      if (reservationId > 0) billType = "POS + Room";
+    } else if (reservationId > 0) {
+      const roomLabel = roomNo ? `Bill to Room - ${roomNo}` : `Bill to Room - Res #${reservationId}`;
+      settlementLines.push({
+        itemCode: "!DB",
+        description: roomLabel,
+        extendedAmt: Number((-checkTotal).toFixed(2)),
+        time: checkTime,
+      });
+      settlementMethod = "Bill to Room";
+    }
+
+    folios.push({
+      folioId,
+      checkDate: chargeDate,
+      checkTime,
+      employee,
+      reservationId,
+      roomNo,
+      guestName,
+      guestCount,
+      billType,
+      settlementMethod,
+      checkTotal,
+      itemLines,
+      settlementLines,
+    });
+  }
+
+  // 4. Sort chronologically and number Check: 1, 2, 3...
+  folios.sort((a, b) => {
+    const dCmp = a.checkDate.localeCompare(b.checkDate);
+    if (dCmp !== 0) return dCmp;
+    const tCmp = a.checkTime.localeCompare(b.checkTime);
+    if (tCmp !== 0) return tCmp;
+    return a.folioId - b.folioId;
+  });
+
+  const dayCounter = new Map<string, number>();
+  const rows: NormalizedRow[] = [];
+
+  folios.forEach((f, idx) => {
+    const checkNo = idx + 1;
+    const dailyNo = (dayCounter.get(f.checkDate) ?? 0) + 1;
+    dayCounter.set(f.checkDate, dailyNo);
+
+    const primaryOutlet = f.itemLines[0]?.posPointName || "POS";
+    const primaryCategory = f.itemLines[0]?.categoryName || "Uncategorized";
+
+    for (const item of f.itemLines) {
+      rows.push({
+        check_no: checkNo,
+        daily_check_no: dailyNo,
+        folio_id: f.folioId,
+        line_type: "Item",
+        item_code: item.itemCode,
+        description: item.description,
+        check_date: f.checkDate,
+        check_time: item.time,
+        qty: item.qty,
+        unit_price: item.unitPrice,
+        discounts: item.discounts,
+        extended_amt: item.extendedAmt,
+        base_amount: item.baseAmount,
+        tax_amount: item.taxAmount,
+        item_sales_amount: item.extendedAmt,
+        check_total: f.checkTotal,
+        employee: f.employee,
+        guest_count: f.guestCount,
+        room_no: f.roomNo || "—",
+        guest_name: f.guestName || "—",
+        bill_type: f.billType,
+        settlement_method: f.settlementMethod,
+        pos_point_name: item.posPointName,
+        category_name: item.categoryName,
+        product_id: item.productId,
+        product_code: item.productCode,
+        product_name: item.productName,
+        reservation_id: f.reservationId,
+      });
+    }
+
+    for (const s of f.settlementLines) {
+      rows.push({
+        check_no: checkNo,
+        daily_check_no: dailyNo,
+        folio_id: f.folioId,
+        line_type: "Settlement",
+        item_code: s.itemCode,
+        description: s.description,
+        check_date: f.checkDate,
+        check_time: s.time,
+        qty: 0,
+        unit_price: 0,
+        discounts: 0,
+        extended_amt: s.extendedAmt,
+        base_amount: 0,
+        tax_amount: 0,
+        item_sales_amount: 0,
+        check_total: f.checkTotal,
+        employee: f.employee,
+        guest_count: f.guestCount,
+        room_no: f.roomNo || "—",
+        guest_name: f.guestName || "—",
+        bill_type: f.billType,
+        settlement_method: f.settlementMethod,
+        pos_point_name: primaryOutlet,
+        category_name: primaryCategory,
+        product_id: 0,
+        product_code: "",
+        product_name: "",
+        reservation_id: f.reservationId,
+      });
+    }
+  });
+
+  return rows;
+}
+
 export function isOnlyGarbledQuestionMarks(val: string): boolean {
   const t = val.trim();
   return t.length >= 2 && /^[\?\s\-\/]+$/.test(t) && t.includes("?");
@@ -1846,9 +2308,16 @@ export function applyPropertyTextOverrides(
         map[raw.trim()];
       if (mapped) {
         copy[prodField] = mapped;
+        if (copy.line_type === "Item" && "description" in copy) {
+          copy.description = mapped;
+        }
         mutated = true;
       } else if (pcode && isOnlyGarbledQuestionMarks(raw)) {
-        copy[prodField] = `[${pcode}] ${raw.trim()}`;
+        const tagged = `[${pcode}] ${raw.trim()}`;
+        copy[prodField] = tagged;
+        if (copy.line_type === "Item" && "description" in copy) {
+          copy.description = tagged;
+        }
         mutated = true;
       }
     }
@@ -1892,6 +2361,44 @@ export function applyPropertyTextOverrides(
 }
 
 export const DEFAULT_REPORT_TEMPLATES: ReportTemplate[] = [
+  {
+    id: "tpl-pos-check-detail",
+    name: "POS Check Detail (Bills per Day)",
+    description:
+      "POS-only bill-by-bill report (Check 1, Check 2, Check 3...) showing each folio's items, quantities, prices, discounts, extended amounts, settlement/Bill-to-Room lines, and total checks per day.",
+    category: "Sales & POS",
+    dataset: "pos_checks",
+    propertyIds: [],
+    clientVisible: true,
+    dateField: "check_date",
+    defaultDatePreset: "last_30_days",
+    visibleColumns: [
+      "item_code",
+      "description",
+      "check_date",
+      "check_time",
+      "qty",
+      "unit_price",
+      "discounts",
+      "extended_amt",
+    ],
+    columnAliases: {},
+    quickFilterFields: ["employee", "pos_point_name", "settlement_method", "bill_type"],
+    calculatedFields: [],
+    filters: [],
+    filterLogic: "AND",
+    groupBy: null,
+    sortBy: null,
+    chart: { type: "bar", xField: "check_date", yField: "item_sales_amount", aggregation: "sum" },
+    kpis: [
+      { id: "k1", label: "Total Checks (Bills)", field: "folio_id", aggregation: "distinct", format: "number" },
+      { id: "k2", label: "Total Items Sold", field: "qty", aggregation: "sum", format: "number" },
+      { id: "k3", label: "Total POS Sales", field: "item_sales_amount", aggregation: "sum", format: "currency" },
+      { id: "k4", label: "Total Discounts", field: "discounts", aggregation: "sum", format: "currency" },
+    ],
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  },
   {
     id: "tpl-combined-ledger",
     name: "All-in-One PMS Master Report (Combined)",

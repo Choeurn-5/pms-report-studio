@@ -5,6 +5,7 @@ async function PortalEntry({
   searchParams,
 }: {
   searchParams: Promise<{
+    c?: string;
     property?: string;
     report?: string;
     p?: string;
@@ -15,6 +16,7 @@ async function PortalEntry({
   return (
     <ReportWorkspace
       mode="portal"
+      initialClientToken={params.c}
       initialPropertyId={params.property}
       initialTemplateId={params.report}
       initialPropertyToken={params.p}
@@ -27,6 +29,7 @@ export default function PortalPage({
   searchParams,
 }: {
   searchParams: Promise<{
+    c?: string;
     property?: string;
     report?: string;
     p?: string;

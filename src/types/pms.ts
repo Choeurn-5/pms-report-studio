@@ -9,7 +9,8 @@ export type CombinedDatasetKey =
   | "combined_ledger"
   | "combined_reservations"
   | "combined_shifts"
-  | "combined_daily";
+  | "combined_daily"
+  | "pos_checks";
 
 export type DatasetKey = RawDatasetKey | CombinedDatasetKey;
 
@@ -71,6 +72,7 @@ export interface PublicPropertyConfig {
   baseUrl: string;
   username: string;
   hasPassword: boolean;
+  clientToken?: string;
   sealedToken?: string;
   source?: "firestore" | "env" | "local" | "browser";
   currency: string;

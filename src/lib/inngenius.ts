@@ -5,11 +5,12 @@ import {
   buildCombinedLedgerRows,
   buildCombinedReservationRows,
   buildCombinedShiftRows,
+  buildPosCheckRows,
   DATASET_DEFINITIONS,
   isCombinedDataset,
   normalizeDatasetRows,
 } from "@/lib/datasets";
-import { extractYmd } from "@/lib/dates";
+import { addDaysYmd, extractYmd } from "@/lib/dates";
 import type {
   CombinedDatasetKey,
   DatasetKey,
@@ -213,6 +214,25 @@ async function fetchRawDataset(options: {
   }
 
   let normalized = normalizeDatasetRows(dataset, rawCollected);
+
+  // Deduplicate InnGenius page-boundary overlaps (same record returned on adjacent pages)
+  if (dataset === "chargesdb") {
+    const seen = new Set<string>();
+    normalized = normalized.filter((r) => {
+      const k = `${r.id}|${r.typeofcharge}|${r.tax_id ?? ""}|${r.folioitem_id}|${r.amount}|${r.tax}|${r.product}`;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  } else if (dataset === "paymentsdb") {
+    const seen = new Set<string>();
+    normalized = normalized.filter((r) => {
+      const k = `${r.id}`;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  }
 
   if (startDate || endDate) {
     normalized = normalized.filter((row) => {
@@ -451,6 +471,69 @@ async function fetchCombinedDataset(options: {
         resRes.totalRawRows + chargesRes.totalRawRows + paymentsRes.totalRawRows,
       truncated:
         resRes.truncated || chargesRes.truncated || paymentsRes.truncated,
+      fetchedAt: new Date().toISOString(),
+    };
+  }
+
+  if (dataset === "pos_checks") {
+    const [chargesRes, paymentsRes, prodRes, resRes] = await Promise.all([
+      fetchRawDataset({
+        property,
+        dataset: "chargesdb",
+        authHeader,
+        startDate,
+        dateField: "chargedate",
+        maxPages,
+        forceRefresh,
+      }),
+      fetchRawDataset({
+        property,
+        dataset: "paymentsdb",
+        authHeader,
+        startDate: startDate ? addDaysYmd(startDate, -1) : undefined,
+        dateField: "date_day",
+        maxPages,
+        forceRefresh,
+      }),
+      fetchRawDataset({
+        property,
+        dataset: "FullProductList",
+        authHeader,
+        maxPages: 3,
+        forceRefresh,
+      }),
+      fetchRawDataset({
+        property,
+        dataset: "reservationdetaileddb",
+        authHeader,
+        maxPages: lookupPages,
+        forceRefresh,
+      }),
+    ]);
+
+    const rows = buildPosCheckRows({
+      charges: chargesRes.rows,
+      payments: paymentsRes.rows,
+      products: prodRes.rows,
+      reservations: resRes.rows,
+      startDate,
+      endDate,
+    });
+
+    return {
+      rows,
+      pagesFetched:
+        chargesRes.pagesFetched +
+        paymentsRes.pagesFetched +
+        prodRes.pagesFetched +
+        resRes.pagesFetched,
+      totalRawRows:
+        chargesRes.totalRawRows +
+        paymentsRes.totalRawRows +
+        prodRes.totalRawRows +
+        resRes.totalRawRows,
+      truncated:
+        chargesRes.truncated || paymentsRes.truncated || resRes.truncated,
       fetchedAt: new Date().toISOString(),
     };
   }

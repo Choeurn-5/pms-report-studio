@@ -24,7 +24,6 @@ import {
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import {
-  encodeShareTemplate,
   loadBrowserProperties,
   loadBrowserTemplates,
   mergeProperties,
@@ -454,20 +453,35 @@ export function AdminConsole() {
 
   const copyPropertyClientLink = async (prop: PublicPropertyConfig) => {
     const url = new URL(window.location.origin + "/portal");
-    if (prop.sealedToken) {
+    if (prop.clientToken) {
+      url.searchParams.set("c", prop.clientToken);
+    } else if (prop.sealedToken) {
       url.searchParams.set("p", prop.sealedToken);
     } else {
       url.searchParams.set("property", prop.id);
     }
     await navigator.clipboard.writeText(url.toString());
-    showToast(`Copied Client Portal link for "${prop.name}"`);
+    showToast(`Copied locked Client Portal link for "${prop.name}" (hotel-only access)`);
   };
 
   const copyTemplateLink = async (tpl: ReportTemplate) => {
+    const targetProp =
+      tpl.propertyIds.length === 1
+        ? properties.find((p) => p.id === tpl.propertyIds[0])
+        : properties[0];
     const url = new URL(window.location.origin + "/portal");
-    url.searchParams.set("r", encodeShareTemplate(tpl));
+    if (targetProp?.clientToken) {
+      url.searchParams.set("c", targetProp.clientToken);
+    } else if (targetProp?.sealedToken) {
+      url.searchParams.set("p", targetProp.sealedToken);
+    } else if (targetProp) {
+      url.searchParams.set("property", targetProp.id);
+    }
+    url.searchParams.set("report", tpl.id);
     await navigator.clipboard.writeText(url.toString());
-    showToast(`Copied direct report link for "${tpl.name}"`);
+    showToast(
+      `Copied locked client link for "${tpl.name}"${targetProp ? ` (${targetProp.name})` : ""}`
+    );
   };
 
   const downloadBackup = async () => {
@@ -784,20 +798,24 @@ export function AdminConsole() {
                         <button
                           type="button"
                           onClick={() => copyPropertyClientLink(prop)}
-                          className="h-7 px-2 rounded-md border border-[var(--border-subtle)] hover:bg-[var(--bg-elevated)] text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                          className="h-7 px-2.5 rounded-md border border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)] hover:opacity-90 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                         >
-                          <Share2 className="h-3 w-3" /> Client Link
+                          <Share2 className="h-3 w-3" /> Copy Client Link
                         </button>
-                        <Link
+                        <a
                           href={
-                            prop.sealedToken
-                              ? `/portal?p=${encodeURIComponent(prop.sealedToken)}`
-                              : `/portal?property=${prop.id}`
+                            prop.clientToken
+                              ? `/portal?c=${encodeURIComponent(prop.clientToken)}`
+                              : prop.sealedToken
+                                ? `/portal?p=${encodeURIComponent(prop.sealedToken)}`
+                                : `/portal?property=${prop.id}`
                           }
+                          target="_blank"
+                          rel="noopener noreferrer"
                           className="text-[11px] font-medium text-[var(--accent)] inline-flex items-center gap-1 hover:underline"
                         >
-                          Portal <ExternalLink className="h-3 w-3" />
-                        </Link>
+                          Open <ExternalLink className="h-3 w-3" />
+                        </a>
                       </div>
                     </div>
                   </article>

@@ -12,6 +12,7 @@ import {
   Filter,
   Layers,
   Loader2,
+  Lock,
   Printer,
   RefreshCw,
   Save,
@@ -24,6 +25,7 @@ import {
 import { AppShell } from "@/components/AppShell";
 import { CustomizeModal } from "@/components/CustomizeModal";
 import { DateRangePicker } from "@/components/DateRangePicker";
+import { PosCheckReportView } from "@/components/PosCheckReportView";
 import { ReportCharts } from "@/components/ReportCharts";
 import { ReportTable, type TableColumnSpec } from "@/components/ReportTable";
 import { SaveTemplateDialog } from "@/components/SaveTemplateDialog";
@@ -42,6 +44,8 @@ import {
 } from "@/lib/datasets";
 import { resolveDatePreset } from "@/lib/dates";
 import {
+  exportPosChecksPdf,
+  exportPosChecksXlsx,
   exportReportDelimited,
   exportReportJson,
   exportReportPdf,
@@ -107,6 +111,7 @@ const FACET_FIELDS: Record<DatasetKey, string[]> = {
   combined_reservations: ["source", "roomtype", "country", "payment_methods"],
   combined_shifts: ["shiftname", "staff_user"],
   combined_daily: [],
+  pos_checks: ["employee", "pos_point_name", "settlement_method", "bill_type"],
   paymentsdb: ["paytype", "paymenttype", "staff_user"],
   reservationdetaileddb: ["source", "roomtype", "country"],
   FullProductList: ["category_name", "pos_point_name"],
@@ -116,12 +121,14 @@ const FACET_FIELDS: Record<DatasetKey, string[]> = {
 
 export function ReportWorkspace({
   mode,
+  initialClientToken,
   initialPropertyId,
   initialTemplateId,
   initialPropertyToken,
   initialEncodedReport,
 }: {
   mode: "studio" | "portal";
+  initialClientToken?: string;
   initialPropertyId?: string;
   initialTemplateId?: string;
   initialPropertyToken?: string;
@@ -129,6 +136,7 @@ export function ReportWorkspace({
 }) {
   const [properties, setProperties] = useState<PublicPropertyConfig[]>([]);
   const [templates, setTemplates] = useState<ReportTemplate[]>([]);
+  const [portalAccessError, setPortalAccessError] = useState<string | null>(null);
   const [selectedPropertyId, setSelectedPropertyId] = useState<string>("");
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>("");
 
@@ -293,10 +301,133 @@ export function ReportWorkspace({
     let active = true;
     async function loadBoot() {
       setBootLoading(true);
+      setPortalAccessError(null);
       try {
+        if (mode === "portal") {
+          if (!initialClientToken && !initialPropertyToken && !initialPropertyId) {
+            if (active) {
+              setProperties([]);
+              setTemplates([]);
+              setPortalAccessError(
+                "This Client Report Portal requires a private hotel link provided by your administrator."
+              );
+              setBootLoading(false);
+            }
+            return;
+          }
+
+          let props: PublicPropertyConfig[] = [];
+          let isDurable = true;
+
+          if (initialClientToken) {
+            const propRes = await fetch(
+              `/api/properties?clientToken=${encodeURIComponent(initialClientToken)}`,
+              { cache: "no-store" }
+            );
+            const propJson = (await propRes.json()) as {
+              properties?: PublicPropertyConfig[];
+              health?: { persistent?: boolean };
+              error?: string;
+            };
+            if (!propRes.ok || !propJson.properties || propJson.properties.length === 0) {
+              if (active) {
+                setProperties([]);
+                setTemplates([]);
+                setPortalAccessError(
+                  propJson.error || "This hotel client link is invalid or disabled."
+                );
+                setBootLoading(false);
+              }
+              return;
+            }
+            props = propJson.properties.slice(0, 1);
+            isDurable = Boolean(propJson.health?.persistent);
+          } else if (initialPropertyToken) {
+            const inspectRes = await fetch("/api/properties/inspect", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ sealedToken: initialPropertyToken }),
+            });
+            const inspectJson = (await inspectRes.json()) as {
+              property?: PublicPropertyConfig;
+              error?: string;
+            };
+            if (!inspectRes.ok || !inspectJson.property) {
+              if (active) {
+                setProperties([]);
+                setTemplates([]);
+                setPortalAccessError(
+                  inspectJson.error || "Invalid or expired hotel share token."
+                );
+                setBootLoading(false);
+              }
+              return;
+            }
+            props = [inspectJson.property];
+            isDurable = false;
+          } else if (initialPropertyId) {
+            const propRes = await fetch(
+              `/api/properties?propertyId=${encodeURIComponent(initialPropertyId)}`,
+              { cache: "no-store" }
+            );
+            const propJson = (await propRes.json()) as {
+              properties?: PublicPropertyConfig[];
+              health?: { persistent?: boolean };
+            };
+            props = (propJson.properties ?? []).slice(0, 1);
+            isDurable = Boolean(propJson.health?.persistent);
+            if (props.length === 0) {
+              if (active) {
+                setProperties([]);
+                setTemplates([]);
+                setPortalAccessError("Hotel not found or currently disabled.");
+                setBootLoading(false);
+              }
+              return;
+            }
+          }
+
+          const pickedProp = props[0];
+          const tplRes = await fetch(
+            `/api/templates?clientOnly=1&propertyId=${encodeURIComponent(pickedProp.id)}`,
+            { cache: "no-store" }
+          );
+          const tplJson = (await tplRes.json()) as { templates?: ReportTemplate[] };
+
+          let tpls = isDurable
+            ? (tplJson.templates ?? [])
+            : mergeTemplates(
+                tplJson.templates ?? [],
+                loadBrowserTemplates().filter(
+                  (t) =>
+                    t.clientVisible &&
+                    (t.propertyIds.length === 0 ||
+                      t.propertyIds.includes(pickedProp.id))
+                )
+              );
+          const decodedSharedTpl = decodeShareTemplate(initialEncodedReport);
+          if (decodedSharedTpl) {
+            tpls = mergeTemplates(tpls, [decodedSharedTpl]);
+          }
+
+          if (!active) return;
+          setProperties([pickedProp]);
+          setTemplates(tpls);
+          setSelectedPropertyId(pickedProp.id);
+
+          const pickedTpl =
+            decodedSharedTpl ??
+            tpls.find((t) => t.id === initialTemplateId) ??
+            tpls[0];
+          if (pickedTpl) {
+            applyTemplateToWorkspace(pickedTpl, pickedProp.timezone);
+          }
+          return;
+        }
+
         const [propRes, tplRes] = await Promise.all([
           fetch("/api/properties?enabledOnly=1", { cache: "no-store" }),
-          fetch(`/api/templates${mode === "portal" ? "?clientOnly=1" : ""}`, {
+          fetch("/api/templates", {
             cache: "no-store",
           }),
         ]);
@@ -336,12 +467,7 @@ export function ReportWorkspace({
 
         let tpls = isDurable
           ? (tplJson.templates ?? [])
-          : mergeTemplates(
-              tplJson.templates ?? [],
-              loadBrowserTemplates().filter((t) =>
-                mode === "portal" ? t.clientVisible : true
-              )
-            );
+          : mergeTemplates(tplJson.templates ?? [], loadBrowserTemplates());
         const decodedSharedTpl = decodeShareTemplate(initialEncodedReport);
         if (decodedSharedTpl) {
           tpls = mergeTemplates(tpls, [decodedSharedTpl]);
@@ -384,6 +510,7 @@ export function ReportWorkspace({
     };
   }, [
     mode,
+    initialClientToken,
     initialPropertyId,
     initialTemplateId,
     initialPropertyToken,
@@ -413,6 +540,7 @@ export function ReportWorkspace({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           propertyId: selectedProperty.id,
+          clientToken: mode === "portal" ? initialClientToken : undefined,
           sealedProperty: selectedProperty.sealedToken,
           dataset,
           startDate: startDate || undefined,
@@ -439,7 +567,7 @@ export function ReportWorkspace({
     } finally {
       setQueryLoading(false);
     }
-  }, [selectedProperty, dataset, startDate, endDate, dateField, maxPages]);
+  }, [selectedProperty, mode, initialClientToken, dataset, startDate, endDate, dateField, maxPages]);
 
   useEffect(() => {
     if (bootLoading || !selectedProperty) return;
@@ -582,11 +710,16 @@ export function ReportWorkspace({
       return;
     }
     const payload = buildExportPayload();
-    if (format === "xlsx") exportReportXlsx(payload);
-    else if (format === "csv") exportReportDelimited(payload, "csv");
+    if (format === "xlsx") {
+      if (dataset === "pos_checks") exportPosChecksXlsx(payload);
+      else exportReportXlsx(payload);
+    } else if (format === "csv") exportReportDelimited(payload, "csv");
     else if (format === "tsv") exportReportDelimited(payload, "tsv");
     else if (format === "json") exportReportJson(payload);
-    else if (format === "pdf") exportReportPdf(payload);
+    else if (format === "pdf") {
+      if (dataset === "pos_checks") exportPosChecksPdf(payload);
+      else exportReportPdf(payload);
+    }
   };
 
   const handleSaveTemplate = async (meta: {
@@ -704,7 +837,9 @@ export function ReportWorkspace({
   const copyPortalShareLink = () => {
     const url = new URL(window.location.origin + "/portal");
     if (selectedProperty) {
-      if (selectedProperty.sealedToken) {
+      if (selectedProperty.clientToken) {
+        url.searchParams.set("c", selectedProperty.clientToken);
+      } else if (selectedProperty.sealedToken) {
         url.searchParams.set("p", selectedProperty.sealedToken);
       } else {
         url.searchParams.set("property", selectedProperty.id);
@@ -735,7 +870,9 @@ export function ReportWorkspace({
       url.searchParams.set("r", encodeShareTemplate(shareTpl));
     }
     navigator.clipboard.writeText(url.toString());
-    setToast("Client portal link copied to clipboard");
+    setToast(
+      `Locked client link copied for ${selectedProperty?.name || "this hotel"}`
+    );
     setTimeout(() => setToast(null), 3000);
   };
 
@@ -786,29 +923,54 @@ export function ReportWorkspace({
 
   const propertySelectorSlot =
     properties.length > 0 ? (
-      <div className="flex items-center gap-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] md:bg-[var(--bg-elevated)] px-2.5 h-9 md:h-8 w-full md:w-auto">
-        <span
-          aria-hidden="true"
-          className="h-2 w-2 rounded-full shrink-0"
-          style={{ backgroundColor: selectedProperty?.accentColor || "#0ea5e9" }}
-        />
-        <select
-          aria-label="Active property"
-          value={selectedProperty?.id || ""}
-          onChange={(e) => setSelectedPropertyId(e.target.value)}
-          className="bg-transparent text-xs font-medium text-[var(--text-primary)] focus:outline-none flex-1 md:flex-none md:max-w-[190px] min-w-0 truncate"
-        >
-          {properties.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.code} · {p.name}
-            </option>
-          ))}
-        </select>
-      </div>
+      mode === "portal" ? (
+        <div className="flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 h-9 md:h-8 w-full md:w-auto">
+          <Lock className="h-3 w-3 text-[var(--accent)] shrink-0" aria-hidden="true" />
+          <span
+            aria-hidden="true"
+            className="h-2 w-2 rounded-full shrink-0"
+            style={{ backgroundColor: selectedProperty?.accentColor || "#0ea5e9" }}
+          />
+          <span className="text-xs font-medium text-[var(--text-primary)] truncate md:max-w-[220px]">
+            {selectedProperty?.code} · {selectedProperty?.name}
+          </span>
+        </div>
+      ) : (
+        <div className="flex items-center gap-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] md:bg-[var(--bg-elevated)] px-2.5 h-9 md:h-8 w-full md:w-auto">
+          <span
+            aria-hidden="true"
+            className="h-2 w-2 rounded-full shrink-0"
+            style={{ backgroundColor: selectedProperty?.accentColor || "#0ea5e9" }}
+          />
+          <select
+            aria-label="Active property"
+            value={selectedProperty?.id || ""}
+            onChange={(e) => setSelectedPropertyId(e.target.value)}
+            className="bg-transparent text-xs font-medium text-[var(--text-primary)] focus:outline-none flex-1 md:flex-none md:max-w-[190px] min-w-0 truncate"
+          >
+            {properties.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.code} · {p.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      )
     ) : null;
 
   return (
-    <AppShell rightSlot={propertySelectorSlot}>
+    <AppShell
+      rightSlot={propertySelectorSlot}
+      hideNav={mode === "portal"}
+      brandTitle={
+        mode === "portal"
+          ? selectedProperty?.name || "Client Report Portal"
+          : undefined
+      }
+      brandSubtitle={
+        mode === "portal" ? "Private Hotel Report Portal" : undefined
+      }
+    >
       {toast && (
         <div
           role="status"
@@ -818,7 +980,21 @@ export function ReportWorkspace({
         </div>
       )}
 
-      {!bootLoading && properties.length === 0 ? (
+      {mode === "portal" && (portalAccessError || (!bootLoading && properties.length === 0)) ? (
+        <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-10 text-center max-w-xl mx-auto my-8 space-y-4">
+          <div className="mx-auto h-12 w-12 rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center">
+            <Lock className="h-6 w-6" />
+          </div>
+          <h1 className="text-lg font-semibold">Private Hotel Access Link Required</h1>
+          <p className="text-sm text-[var(--text-secondary)]">
+            {portalAccessError ||
+              "Each hotel has its own private Client Report Portal link so clients can view only their own property's reports."}
+          </p>
+          <p className="text-xs text-[var(--text-muted)]">
+            Please use the direct client link sent by your administrator.
+          </p>
+        </div>
+      ) : !bootLoading && properties.length === 0 ? (
         <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-10 text-center max-w-xl mx-auto my-8 space-y-4">
           <div className="mx-auto h-12 w-12 rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center">
             <Building2 className="h-6 w-6" />
@@ -1310,12 +1486,17 @@ export function ReportWorkspace({
             </div>
           )}
 
-          {/* Main Data Table */}
+          {/* Main Data Table / POS Check View */}
           {queryLoading ? (
             <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] py-16 flex flex-col items-center justify-center gap-2 text-xs text-[var(--text-secondary)]">
               <Loader2 className="h-5 w-5 animate-spin text-[var(--accent)]" />
               <span>Fetching live data from InnGenius PMS...</span>
             </div>
+          ) : dataset === "pos_checks" && !groupBy ? (
+            <PosCheckReportView
+              rows={filteredRows}
+              currency={selectedProperty?.currency || "USD"}
+            />
           ) : (
             <ReportTable
               key={`${dataset}-${selectedTemplateId}-${sortBy?.field ?? "none"}-${sortBy?.desc ? "d" : "a"}`}
