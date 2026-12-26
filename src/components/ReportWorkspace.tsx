@@ -39,7 +39,6 @@ import {
 import {
   buildDynamicDatasetDefinition,
   DATASET_DEFINITIONS,
-  DATASET_LIST,
 } from "@/lib/datasets";
 import { resolveDatePreset } from "@/lib/dates";
 import {
@@ -165,7 +164,7 @@ export function ReportWorkspace({
   const [searchQuery, setSearchQuery] = useState("");
   const [facetValues, setFacetValues] = useState<Record<string, string>>({});
   const [maxPages, setMaxPages] = useState<number>(8);
-  const [showCharts, setShowCharts] = useState(true);
+  const [showCharts, setShowCharts] = useState(false);
 
   // Data fetching states
   const [bootLoading, setBootLoading] = useState(true);
@@ -252,6 +251,7 @@ export function ReportWorkspace({
       setKpis(tpl.kpis || []);
       setFacetValues({});
       setSearchQuery("");
+      setShowCharts(false);
     },
     []
   );
@@ -285,6 +285,7 @@ export function ReportWorkspace({
     setKpis([]);
     setFacetValues({});
     setSearchQuery("");
+    setShowCharts(false);
   };
 
   // Initial load of properties & templates
@@ -1070,15 +1071,13 @@ export function ReportWorkspace({
                   <span className="font-medium text-[var(--text-secondary)] shrink-0">Dataset:</span>
                   <select
                     aria-label="Select InnGenius dataset"
-                    value={dataset}
-                    onChange={(e) => switchRawDataset(e.target.value as DatasetKey)}
+                    value="combined_ledger"
+                    onChange={() => switchRawDataset("combined_ledger")}
                     className="flex-1 sm:flex-none min-w-0 h-9 sm:h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium"
                   >
-                    {DATASET_LIST.map((ds) => (
-                      <option key={ds.key} value={ds.key}>
-                        {ds.name} ({ds.key})
-                      </option>
-                    ))}
+                    <option value="combined_ledger">
+                      All-in-One Combined PMS Ledger (All 5 Databases)
+                    </option>
                   </select>
                 </div>
               )}

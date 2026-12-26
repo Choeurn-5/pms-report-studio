@@ -81,6 +81,21 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const sanitizeOverrides = (
+    raw: Record<string, string> | undefined
+  ): Record<string, string> => {
+    const out: Record<string, string> = {};
+    if (!raw || typeof raw !== "object") return out;
+    for (const [k, v] of Object.entries(raw)) {
+      const cleanK = k.trim();
+      const cleanV = typeof v === "string" ? v.trim() : "";
+      if (cleanK && cleanV) {
+        out[cleanK] = cleanV;
+      }
+    }
+    return out;
+  };
+
   const nextProp: PropertyConfig = {
     id: existing?.id || body.id || `prop-${crypto.randomUUID().slice(0, 8)}`,
     name: body.name.trim(),
@@ -99,6 +114,10 @@ export async function POST(req: NextRequest) {
         ? body.enabledDatasets
         : ALL_DATASETS,
     notes: body.notes?.trim() || "",
+    textOverrides:
+      body.textOverrides !== undefined
+        ? sanitizeOverrides(body.textOverrides)
+        : existing?.textOverrides || {},
     createdAt: existing?.createdAt || now,
     updatedAt: now,
   };

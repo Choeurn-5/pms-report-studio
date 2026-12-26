@@ -1145,11 +1145,38 @@ export function buildCombinedLedgerRows(input: {
     if (id > 0) shiftById.set(id, s);
   }
 
-  const prodByName = new Map<string, NormalizedRow>();
+  const prodsByName = new Map<string, NormalizedRow[]>();
   for (const p of input.products) {
     const name = String(p.product_name ?? "").trim().toLowerCase();
-    if (name && !prodByName.has(name)) prodByName.set(name, p);
+    if (!name) continue;
+    const list = prodsByName.get(name) ?? [];
+    list.push(p);
+    prodsByName.set(name, list);
   }
+
+  const pickBestProduct = (
+    nameKey: string,
+    chargeAmt: number,
+    chargeQty: number
+  ): NormalizedRow | undefined => {
+    const candidates = prodsByName.get(nameKey);
+    if (!candidates || candidates.length === 0) return undefined;
+    if (candidates.length === 1) return candidates[0];
+    const qty = Math.abs(chargeQty) > 0 ? Math.abs(chargeQty) : 1;
+    const unitPrice = Math.abs(chargeAmt) / qty;
+    let best = candidates[0];
+    let bestDiff = Number.POSITIVE_INFINITY;
+    for (const c of candidates) {
+      const px = Number(c.price_excluding_tax ?? 0);
+      const pi = Number(c.price_including_percentage_tax ?? 0);
+      const diff = Math.min(Math.abs(px - unitPrice), Math.abs(pi - unitPrice));
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        best = c;
+      }
+    }
+    return best;
+  };
 
   const knownPayKeys = new Set(
     DATASET_DEFINITIONS.paymentsdb.fields.map((f) => f.key)
@@ -1304,7 +1331,9 @@ export function buildCombinedLedgerRows(input: {
     const resId = Number(c.reservation_id) || 0;
     const res = resId > 0 ? resById.get(resId) : undefined;
     const productKey = String(c.product ?? "").trim().toLowerCase();
-    const prod = productKey ? prodByName.get(productKey) : undefined;
+    const prod = productKey
+      ? pickBestProduct(productKey, Number(c.amount ?? 0), Number(c.qty ?? 1))
+      : undefined;
 
     const row: NormalizedRow = {
       entry_uid: `CHG-${c.id}`,
@@ -1783,6 +1812,82 @@ export function buildCombinedShiftRows(input: {
         agg && agg.methods.size > 0 ? Array.from(agg.methods).join(", ") : "—",
       reservations_touched: agg?.resIds.size ?? 0,
     };
+  });
+}
+
+export function isOnlyGarbledQuestionMarks(val: string): boolean {
+  const t = val.trim();
+  return t.length >= 2 && /^[\?\s\-\/]+$/.test(t) && t.includes("?");
+}
+
+export function applyPropertyTextOverrides(
+  rows: NormalizedRow[],
+  overrides?: Record<string, string>
+): NormalizedRow[] {
+  const map = overrides ?? {};
+  const hasOverrides = Object.keys(map).length > 0;
+
+  return rows.map((row) => {
+    let mutated = false;
+    const copy: NormalizedRow = { ...row };
+
+    const pid = Number(row.product_id ?? 0);
+    const pcode = String(row.product_code ?? "").trim();
+    const catId = Number(row.category_id ?? 0);
+
+    for (const prodField of ["product_name", "product"] as const) {
+      if (!(prodField in copy)) continue;
+      const raw = String(copy[prodField] ?? "");
+      if (!raw || raw === "—") continue;
+      const mapped =
+        (pid > 0 ? map[`id:${pid}`] : undefined) ||
+        (pcode ? map[`code:${pcode}`] : undefined) ||
+        map[raw] ||
+        map[raw.trim()];
+      if (mapped) {
+        copy[prodField] = mapped;
+        mutated = true;
+      } else if (pcode && isOnlyGarbledQuestionMarks(raw)) {
+        copy[prodField] = `[${pcode}] ${raw.trim()}`;
+        mutated = true;
+      }
+    }
+
+    if ("category_name" in copy) {
+      const rawCat = String(copy.category_name ?? "");
+      const mappedCat =
+        (catId > 0 ? map[`cat:${catId}`] : undefined) ||
+        map[rawCat] ||
+        map[rawCat.trim()];
+      if (mappedCat) {
+        copy.category_name = mappedCat;
+        mutated = true;
+      }
+    }
+
+    if (hasOverrides) {
+      for (const field of [
+        "guest_name",
+        "guestname",
+        "firstname",
+        "lastname",
+        "tax",
+        "source",
+        "description",
+        "usernote",
+      ] as const) {
+        if (!(field in copy)) continue;
+        const raw = String(copy[field] ?? "");
+        if (!raw) continue;
+        const mapped = map[raw] || map[raw.trim()];
+        if (mapped) {
+          copy[field] = mapped;
+          mutated = true;
+        }
+      }
+    }
+
+    return mutated ? copy : row;
   });
 }
 

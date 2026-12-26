@@ -1,5 +1,6 @@
 import { decryptSecret } from "@/lib/crypto";
 import {
+  applyPropertyTextOverrides,
   buildCombinedDailyRows,
   buildCombinedLedgerRows,
   buildCombinedReservationRows,
@@ -514,29 +515,131 @@ export async function fetchPropertyDataset(options: {
 
   const authHeader = buildAuthHeader(property.username, password);
 
-  if (isCombinedDataset(dataset)) {
-    return fetchCombinedDataset({
+  const result = isCombinedDataset(dataset)
+    ? await fetchCombinedDataset({
+        property,
+        dataset,
+        authHeader,
+        startDate,
+        endDate,
+        dateField,
+        maxPages,
+        forceRefresh,
+      })
+    : await fetchRawDataset({
+        property,
+        dataset,
+        authHeader,
+        startDate,
+        endDate,
+        dateField,
+        maxPages,
+        forceRefresh,
+      });
+
+  return {
+    ...result,
+    rows: applyPropertyTextOverrides(result.rows, property.textOverrides),
+  };
+}
+
+export interface GarbledTextCandidate {
+  overrideKey: string;
+  kind: "product" | "category" | "charge" | "guest";
+  rawText: string;
+  code?: string;
+  category?: string;
+  price?: string;
+  currentOverride: string;
+}
+
+export async function scanPropertyGarbledText(
+  property: PropertyConfig
+): Promise<GarbledTextCandidate[]> {
+  const password = decryptSecret(property.passwordEncrypted);
+  if (!property.username || !password) {
+    throw new Error(`Missing credentials for property "${property.name}"`);
+  }
+  const authHeader = buildAuthHeader(property.username, password);
+
+  const [prodRes, chgRes] = await Promise.all([
+    fetchRawDataset({
       property,
-      dataset,
+      dataset: "FullProductList",
       authHeader,
-      startDate,
-      endDate,
-      dateField,
-      maxPages,
-      forceRefresh,
-    });
+      maxPages: 3,
+      forceRefresh: false,
+    }),
+    fetchRawDataset({
+      property,
+      dataset: "chargesdb",
+      authHeader,
+      maxPages: 2,
+      forceRefresh: false,
+    }),
+  ]);
+
+  const overrides = property.textOverrides ?? {};
+  const found = new Map<string, GarbledTextCandidate>();
+  const hasGarbled = (s: unknown) => typeof s === "string" && /\?\?/.test(s);
+
+  for (const p of prodRes.rows) {
+    const pid = Number(p.product_id ?? 0);
+    const code = String(p.product_code ?? "").trim();
+    const pname = String(p.product_name ?? "").trim();
+    const catId = Number(p.category_id ?? 0);
+    const catName = String(p.category_name ?? "").trim();
+    const price = String(p.price_excluding_tax ?? "0.00");
+
+    if (hasGarbled(pname)) {
+      const overrideKey = pid > 0 ? `id:${pid}` : code ? `code:${code}` : pname;
+      found.set(overrideKey, {
+        overrideKey,
+        kind: "product",
+        rawText: pname,
+        code: code || String(pid),
+        category: catName,
+        price,
+        currentOverride: overrides[overrideKey] || (code ? overrides[`code:${code}`] : "") || overrides[pname] || "",
+      });
+    }
+
+    if (hasGarbled(catName)) {
+      const catKey = catId > 0 ? `cat:${catId}` : catName;
+      if (!found.has(catKey)) {
+        found.set(catKey, {
+          overrideKey: catKey,
+          kind: "category",
+          rawText: catName,
+          code: catId > 0 ? `CAT-${catId}` : undefined,
+          currentOverride: overrides[catKey] || overrides[catName] || "",
+        });
+      }
+    }
   }
 
-  return fetchRawDataset({
-    property,
-    dataset,
-    authHeader,
-    startDate,
-    endDate,
-    dateField,
-    maxPages,
-    forceRefresh,
-  });
+  for (const c of chgRes.rows) {
+    const prodText = String(c.product ?? "").trim();
+    if (hasGarbled(prodText)) {
+      // Only add fallback raw key if not already covered by an override or exact product string
+      if (!found.has(prodText)) {
+        const matchedProd = prodRes.rows.find(
+          (p) => String(p.product_name ?? "").trim().toLowerCase() === prodText.toLowerCase()
+        );
+        if (!matchedProd) {
+          found.set(prodText, {
+            overrideKey: prodText,
+            kind: "charge",
+            rawText: prodText,
+            price: String(c.amount ?? ""),
+            currentOverride: overrides[prodText] || "",
+          });
+        }
+      }
+    }
+  }
+
+  return Array.from(found.values());
 }
 
 export async function testInnGeniusConnection(params: {

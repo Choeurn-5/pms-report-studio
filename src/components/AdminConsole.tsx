@@ -58,8 +58,19 @@ interface PropertyDraft {
   enabled: boolean;
   enabledDatasets: DatasetKey[];
   notes: string;
+  textOverrides: Record<string, string>;
   hasPassword?: boolean;
   sealedToken?: string;
+}
+
+interface ScannedGarbledItem {
+  overrideKey: string;
+  kind: "product" | "category" | "charge" | "guest";
+  rawText: string;
+  code?: string;
+  category?: string;
+  price?: string;
+  currentOverride: string;
 }
 
 const EMPTY_DRAFT: PropertyDraft = {
@@ -75,6 +86,7 @@ const EMPTY_DRAFT: PropertyDraft = {
   enabled: true,
   enabledDatasets: ALL_DATASETS,
   notes: "",
+  textOverrides: {},
 };
 
 export function AdminConsole() {
@@ -95,6 +107,10 @@ export function AdminConsole() {
   const [draft, setDraft] = useState<PropertyDraft>(EMPTY_DRAFT);
   const [savingProp, setSavingProp] = useState(false);
   const [testingProp, setTestingProp] = useState(false);
+  const [scanningGarbled, setScanningGarbled] = useState(false);
+  const [scannedItems, setScannedItems] = useState<ScannedGarbledItem[]>([]);
+  const [manualOverrideKey, setManualOverrideKey] = useState("");
+  const [manualOverrideVal, setManualOverrideVal] = useState("");
   const [testResult, setTestResult] = useState<{
     ok: boolean;
     message: string;
@@ -176,6 +192,9 @@ export function AdminConsole() {
 
   const openAddProperty = () => {
     setDraft(EMPTY_DRAFT);
+    setScannedItems([]);
+    setManualOverrideKey("");
+    setManualOverrideVal("");
     setTestResult(null);
     setModalOpen(true);
   };
@@ -195,11 +214,54 @@ export function AdminConsole() {
       enabled: p.enabled,
       enabledDatasets: p.enabledDatasets,
       notes: p.notes || "",
+      textOverrides: p.textOverrides || {},
       hasPassword: p.hasPassword,
       sealedToken: p.sealedToken,
     });
+    setScannedItems([]);
+    setManualOverrideKey("");
+    setManualOverrideVal("");
     setTestResult(null);
     setModalOpen(true);
+  };
+
+  const handleScanGarbled = async () => {
+    if (!draft.id && !draft.sealedToken) {
+      setTestResult({
+        ok: false,
+        message: "Save this property first before scanning its live ??? items.",
+      });
+      return;
+    }
+    setScanningGarbled(true);
+    setTestResult(null);
+    try {
+      const res = await fetch("/api/properties/scan-garbled", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({
+          propertyId: draft.id,
+          sealedToken: draft.sealedToken,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Scan failed");
+      const items = (data.items ?? []) as ScannedGarbledItem[];
+      setScannedItems(items);
+      if (items.length === 0) {
+        setTestResult({
+          ok: true,
+          message: "No garbled ??? product or category names detected in live PMS catalog.",
+        });
+      }
+    } catch (err) {
+      setTestResult({
+        ok: false,
+        message: err instanceof Error ? err.message : "Failed to scan PMS items",
+      });
+    } finally {
+      setScanningGarbled(false);
+    }
   };
 
   const handleTestModalConnection = async () => {
@@ -1121,6 +1183,144 @@ export function AdminConsole() {
               />
               <span>Property Active</span>
             </label>
+
+            {/* Khmer / Garbled (???) Display Name Overrides */}
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60 p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="font-semibold text-[var(--text-primary)]">
+                    Khmer / Display Name Mapping ({Object.keys(draft.textOverrides).length})
+                  </div>
+                  <p className="text-[11px] text-[var(--text-secondary)]">
+                    InnGenius sends non-Latin text as <code>???</code> via ISO-8859-1. Scan
+                    items below and enter the real Khmer names to display across reports &amp; exports.
+                  </p>
+                </div>
+                {draft.id && (
+                  <button
+                    type="button"
+                    disabled={scanningGarbled}
+                    onClick={handleScanGarbled}
+                    className="h-8 px-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0"
+                  >
+                    {scanningGarbled && <Loader2 className="h-3 w-3 animate-spin" />}
+                    Scan Live &ldquo;???&rdquo; Items
+                  </button>
+                )}
+              </div>
+
+              {scannedItems.length > 0 && (
+                <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1">
+                  {scannedItems.map((item) => (
+                    <div
+                      key={item.overrideKey}
+                      className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2 space-y-1"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
+                        <span className="font-mono text-[var(--text-muted)]">
+                          {item.kind.toUpperCase()} · {item.code || item.overrideKey}
+                          {item.category ? ` · ${item.category}` : ""}
+                          {item.price ? ` · $${item.price}` : ""}
+                        </span>
+                        <span className="font-mono text-[var(--text-secondary)] truncate max-w-[220px]">
+                          {item.rawText}
+                        </span>
+                      </div>
+                      <input
+                        type="text"
+                        placeholder="Enter Khmer or readable display name..."
+                        value={draft.textOverrides[item.overrideKey] ?? ""}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setDraft((prev) => {
+                            const next = { ...prev.textOverrides };
+                            if (val.trim()) next[item.overrideKey] = val;
+                            else delete next[item.overrideKey];
+                            return { ...prev, textOverrides: next };
+                          });
+                        }}
+                        className="w-full h-8 rounded border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 text-xs"
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {Object.keys(draft.textOverrides).length > 0 && scannedItems.length === 0 && (
+                <div className="max-h-40 overflow-y-auto space-y-1 pr-1">
+                  {Object.entries(draft.textOverrides).map(([k, v]) => (
+                    <div
+                      key={k}
+                      className="flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5"
+                    >
+                      <span className="font-mono text-[11px] text-[var(--text-muted)] truncate max-w-[140px]">
+                        {k}
+                      </span>
+                      <span className="text-[var(--text-muted)]">→</span>
+                      <input
+                        type="text"
+                        value={v}
+                        onChange={(e) =>
+                          setDraft((prev) => ({
+                            ...prev,
+                            textOverrides: { ...prev.textOverrides, [k]: e.target.value },
+                          }))
+                        }
+                        className="flex-1 h-7 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-xs"
+                      />
+                      <button
+                        type="button"
+                        aria-label={`Remove mapping ${k}`}
+                        onClick={() =>
+                          setDraft((prev) => {
+                            const next = { ...prev.textOverrides };
+                            delete next[k];
+                            return { ...prev, textOverrides: next };
+                          })
+                        }
+                        className="p-1 text-[var(--danger)] cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-1.5 pt-1">
+                <input
+                  type="text"
+                  placeholder="Raw key (e.g. code:0002 or ???????????)"
+                  value={manualOverrideKey}
+                  onChange={(e) => setManualOverrideKey(e.target.value)}
+                  className="h-8 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 text-xs font-mono"
+                />
+                <input
+                  type="text"
+                  placeholder="Khmer display name (e.g. បាយឆា)"
+                  value={manualOverrideVal}
+                  onChange={(e) => setManualOverrideVal(e.target.value)}
+                  className="h-8 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const k = manualOverrideKey.trim();
+                    const v = manualOverrideVal.trim();
+                    if (!k || !v) return;
+                    setDraft((prev) => ({
+                      ...prev,
+                      textOverrides: { ...prev.textOverrides, [k]: v },
+                    }));
+                    setManualOverrideKey("");
+                    setManualOverrideVal("");
+                  }}
+                  className="h-8 px-3 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-xs font-medium cursor-pointer"
+                >
+                  Add
+                </button>
+              </div>
+            </div>
           </div>
 
           {testResult && (

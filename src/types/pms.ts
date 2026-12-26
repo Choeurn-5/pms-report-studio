@@ -58,6 +58,7 @@ export interface PropertyConfig {
   enabled: boolean;
   enabledDatasets: DatasetKey[];
   notes?: string;
+  textOverrides?: Record<string, string>;
   createdAt: string;
   updatedAt: string;
 }
@@ -78,6 +79,7 @@ export interface PublicPropertyConfig {
   enabled: boolean;
   enabledDatasets: DatasetKey[];
   notes?: string;
+  textOverrides?: Record<string, string>;
   createdAt: string;
   updatedAt: string;
 }

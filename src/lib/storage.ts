@@ -62,6 +62,7 @@ export function parseEnvProperties(): PropertyConfig[] {
             ? p.enabledDatasets
             : ALL_DATASETS,
         notes: p.notes || "Loaded from PMS_PROPERTIES_JSON",
+        textOverrides: p.textOverrides || {},
         createdAt: p.createdAt || now,
         updatedAt: p.updatedAt || now,
       }));
@@ -298,6 +299,7 @@ export function toPublicProperty(
     enabled: p.enabled,
     enabledDatasets: p.enabledDatasets,
     notes: p.notes,
+    textOverrides: p.textOverrides || {},
     createdAt: p.createdAt,
     updatedAt: p.updatedAt,
   };
