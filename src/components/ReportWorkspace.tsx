@@ -13,8 +13,10 @@ import {
   Layers,
   Loader2,
   Lock,
+  Plus,
   Printer,
   RefreshCw,
+  RotateCcw,
   Save,
   Search,
   Share2,
@@ -59,6 +61,7 @@ import type {
   ColumnType,
   DatasetKey,
   DatePreset,
+  FilterOperator,
   FilterRule,
   KpiCardConfig,
   NormalizedRow,
@@ -107,16 +110,75 @@ function formatKpiValue(
 }
 
 const FACET_FIELDS: Record<DatasetKey, string[]> = {
-  combined_ledger: ["entry_type", "shiftname", "paytype", "source", "roomtype"],
-  combined_reservations: ["source", "roomtype", "country", "payment_methods"],
-  combined_shifts: ["shiftname", "staff_user"],
-  combined_daily: [],
-  pos_checks: ["employee", "pos_point_name", "settlement_method", "bill_type"],
-  paymentsdb: ["paytype", "paymenttype", "staff_user"],
-  reservationdetaileddb: ["source", "roomtype", "country"],
-  FullProductList: ["category_name", "pos_point_name"],
-  chargesdb: ["typeofcharge", "whopays", "tax"],
-  shift_activations: ["shiftname", "staff_user"],
+  combined_ledger: [
+    "entry_type",
+    "shiftname",
+    "paytype",
+    "source",
+    "roomtype",
+    "category_name",
+    "pos_point_name",
+    "staff_user",
+    "charge_category",
+    "account_scope",
+  ],
+  combined_reservations: [
+    "state_label",
+    "source",
+    "roomtype",
+    "country",
+    "balance_status",
+    "payment_methods",
+    "roomno",
+    "staff_user",
+  ],
+  combined_shifts: ["shiftname", "staff_user", "active", "started_day"],
+  combined_daily: ["date"],
+  pos_checks: [
+    "employee",
+    "pos_point_name",
+    "category_name",
+    "settlement_method",
+    "bill_type",
+    "room_no",
+    "check_date",
+    "product_name",
+  ],
+  paymentsdb: [
+    "paytype",
+    "paymenttype",
+    "staff_user",
+    "account_scope",
+    "is_credit_card",
+    "is_deposit_tx",
+    "room",
+  ],
+  reservationdetaileddb: [
+    "state_label",
+    "source",
+    "roomtype",
+    "country",
+    "balance_status",
+    "roomno",
+    "staff_user",
+  ],
+  FullProductList: [
+    "category_name",
+    "pos_point_name",
+    "account_code",
+    "product_enabled",
+    "custom_product",
+  ],
+  chargesdb: [
+    "charge_category",
+    "typeofcharge",
+    "whopays",
+    "tax",
+    "staff_user",
+    "account_scope",
+    "is_discount",
+  ],
+  shift_activations: ["shiftname", "staff_user", "active", "started_day"],
 };
 
 export function ReportWorkspace({
@@ -171,6 +233,10 @@ export function ReportWorkspace({
   // Quick interactive controls
   const [searchQuery, setSearchQuery] = useState("");
   const [facetValues, setFacetValues] = useState<Record<string, string>>({});
+  const [quickRules, setQuickRules] = useState<FilterRule[]>([]);
+  const [draftFilterField, setDraftFilterField] = useState<string>("");
+  const [draftFilterOp, setDraftFilterOp] = useState<FilterOperator>("contains");
+  const [draftFilterVal, setDraftFilterVal] = useState<string>("");
   const [maxPages, setMaxPages] = useState<number>(8);
   const [showCharts, setShowCharts] = useState(false);
 
@@ -190,7 +256,7 @@ export function ReportWorkspace({
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [saveOpen, setSaveOpen] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
-  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+  const [filtersPanelOpen, setFiltersPanelOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const selectedProperty = useMemo(
@@ -258,6 +324,8 @@ export function ReportWorkspace({
       setChart(tpl.chart);
       setKpis(tpl.kpis || []);
       setFacetValues({});
+      setQuickRules([]);
+      setDraftFilterVal("");
       setSearchQuery("");
       setShowCharts(false);
     },
@@ -292,6 +360,8 @@ export function ReportWorkspace({
     });
     setKpis([]);
     setFacetValues({});
+    setQuickRules([]);
+    setDraftFilterVal("");
     setSearchQuery("");
     setShowCharts(false);
   };
@@ -584,17 +654,44 @@ export function ReportWorkspace({
   );
 
   const facetOptions = useMemo(() => {
-    const keys = quickFilterFields ?? FACET_FIELDS[dataset] ?? [];
+    const baseKeys = quickFilterFields ?? FACET_FIELDS[dataset] ?? [];
+    const candidateKeys: string[] = [...baseKeys];
+    const seenKeys = new Set(baseKeys);
+
+    // Append extra groupable/categorical columns so clicking Filter reveals rich options
+    for (const f of datasetDef.fields) {
+      if (candidateKeys.length >= 12) break;
+      if (seenKeys.has(f.key)) continue;
+      if (
+        f.key.endsWith("_json") ||
+        f.key === "usernote" ||
+        f.key === "toppings" ||
+        f.key === "entry_uid" ||
+        f.type === "currency" ||
+        f.type === "datetime"
+      ) {
+        continue;
+      }
+      if (f.groupable || f.type === "badge" || f.type === "boolean") {
+        seenKeys.add(f.key);
+        candidateKeys.push(f.key);
+      }
+    }
+
     const out: { key: string; label: string; values: { value: string; count: number }[] }[] =
       [];
-    for (const key of keys) {
+    for (const key of candidateKeys) {
+      if (out.length >= 10) break;
       const counts = new Map<string, number>();
       for (const r of rowsWithCalc) {
-        const val = String(r[key] ?? "").trim();
+        const raw = r[key];
+        if (raw === null || raw === undefined) continue;
+        const val =
+          typeof raw === "boolean" ? (raw ? "Yes" : "No") : String(raw).trim();
         if (!val || val === "-" || val === "—") continue;
         counts.set(val, (counts.get(val) ?? 0) + 1);
       }
-      if (counts.size > 0) {
+      if (counts.size > 0 && counts.size <= 120) {
         const label =
           columnAliases[key] ||
           datasetDef.fields.find((f) => f.key === key)?.label ||
@@ -603,34 +700,44 @@ export function ReportWorkspace({
         const values = Array.from(counts.entries())
           .map(([value, count]) => ({ value, count }))
           .sort((a, b) => b.count - a.count)
-          .slice(0, 40);
+          .slice(0, 60);
         out.push({ key, label, values });
       }
     }
     return out;
-  }, [rowsWithCalc, dataset, quickFilterFields, columnAliases, datasetDef.fields, calculatedFields]);
+  }, [rowsWithCalc, dataset, quickFilterFields, columnAliases, datasetDef, calculatedFields]);
 
   const filteredRows = useMemo(() => {
     let current = applyFilterRules(rowsWithCalc, filters, filterLogic);
+    if (quickRules.length > 0) {
+      current = applyFilterRules(current, quickRules, "AND");
+    }
 
     for (const [fKey, fVal] of Object.entries(facetValues)) {
       if (fVal) {
-        current = current.filter(
-          (r) => String(r[fKey] ?? "").trim() === fVal
-        );
+        current = current.filter((r) => {
+          const raw = r[fKey];
+          const normalized =
+            typeof raw === "boolean"
+              ? raw
+                ? "Yes"
+                : "No"
+              : String(raw ?? "").trim();
+          return normalized === fVal;
+        });
       }
     }
 
     const q = searchQuery.trim().toLowerCase();
     if (q) {
       current = current.filter((r) =>
-        visibleColumns.some((col) =>
-          String(r[col] ?? "").toLowerCase().includes(q)
+        Object.values(r).some((val) =>
+          String(val ?? "").toLowerCase().includes(q)
         )
       );
     }
     return current;
-  }, [rowsWithCalc, filters, filterLogic, facetValues, searchQuery, visibleColumns]);
+  }, [rowsWithCalc, filters, filterLogic, quickRules, facetValues, searchQuery]);
 
   const activeColumns: TableColumnSpec[] = useMemo(() => {
     return visibleColumns.map((key) => {
@@ -1281,130 +1388,341 @@ export function ReportWorkspace({
                 </div>
               )}
 
-              <div className="flex items-center gap-1.5 text-xs w-full sm:w-auto sm:ml-auto">
-                <span className="text-[var(--text-muted)] shrink-0">Fetch Depth:</span>
-                <select
-                  aria-label="Maximum API pages to fetch"
-                  value={maxPages}
-                  onChange={(e) => setMaxPages(Number(e.target.value))}
-                  className="flex-1 sm:flex-none h-9 sm:h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2 text-xs"
+              <div className="flex items-center gap-2 w-full sm:w-auto sm:ml-auto">
+                <span className="text-[11px] text-[var(--text-muted)] font-mono truncate hidden md:inline">
+                  {dateRangeLabel}
+                </span>
+
+                <button
+                  type="button"
+                  aria-expanded={filtersPanelOpen}
+                  onClick={() => setFiltersPanelOpen((v) => !v)}
+                  className={`flex-1 sm:flex-none justify-center h-9 sm:h-8 px-3 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+                    filtersPanelOpen ||
+                    activeFacetEntries.length > 0 ||
+                    quickRules.length > 0 ||
+                    searchQuery.trim().length > 0
+                      ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
+                      : "border-[var(--border-strong)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-elevated)] text-[var(--text-primary)]"
+                  }`}
                 >
-                  <option value={3}>Fast (3 pages)</option>
-                  <option value={8}>Standard (8 pages)</option>
-                  <option value={15}>Deep (15 pages)</option>
-                  <option value={25}>Max (25 pages)</option>
-                </select>
+                  <Filter className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>{filtersPanelOpen ? "Hide Filter" : "Filter"}</span>
+                  {(activeFacetEntries.length +
+                    quickRules.length +
+                    (searchQuery.trim() ? 1 : 0)) > 0 && (
+                    <span className="rounded-full bg-[var(--accent)] text-[var(--accent-fg)] px-1.5 py-0.2 text-[10px] font-bold">
+                      {activeFacetEntries.length +
+                        quickRules.length +
+                        (searchQuery.trim() ? 1 : 0)}
+                    </span>
+                  )}
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 shrink-0 transition-transform ${
+                      filtersPanelOpen ? "rotate-180" : ""
+                    }`}
+                    aria-hidden="true"
+                  />
+                </button>
               </div>
             </div>
 
-            {/* Date Picker + Search + Quick Facet Filters */}
-            <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2.5 pt-1">
-              <DateRangePicker
-                preset={datePreset}
-                startDate={startDate}
-                endDate={endDate}
-                dateField={dateField}
-                dateFields={datasetDef.dateFields}
-                timeZone={selectedProperty?.timezone}
-                onDateFieldChange={(nextField) => setDateField(nextField)}
-                onChange={(next) => {
-                  setDatePreset(next.preset);
-                  setStartDate(next.startDate);
-                  setEndDate(next.endDate);
-                }}
-              />
-
-              <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 w-full xl:w-auto">
-                {/* Mobile Search + Collapsible Filter Toggle */}
-                <div className="flex items-center gap-2 w-full sm:w-auto sm:order-2">
-                  <div className="relative flex-1 sm:flex-none">
-                    <Search
-                      className="h-3.5 w-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2"
-                      aria-hidden="true"
-                    />
-                    <input
-                      type="search"
-                      aria-label="Search visible rows"
-                      placeholder="Quick search..."
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      className="h-9 sm:h-8 w-full sm:w-52 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] pl-8 pr-2.5 text-xs"
-                    />
-                  </div>
-
-                  {facetOptions.length > 0 && (
+            {/* Active Filter Chips when Filter Panel is Collapsed */}
+            {!filtersPanelOpen &&
+              (activeFacetEntries.length > 0 ||
+                quickRules.length > 0 ||
+                searchQuery.trim().length > 0) && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-[var(--border-subtle)]">
+                  <span className="text-[11px] font-medium text-[var(--text-muted)] mr-1">
+                    Active filters:
+                  </span>
+                  {searchQuery.trim() && (
                     <button
                       type="button"
-                      aria-expanded={mobileFiltersOpen}
-                      onClick={() => setMobileFiltersOpen((v) => !v)}
-                      className={`sm:hidden h-9 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 shrink-0 cursor-pointer ${
-                        mobileFiltersOpen || activeFacetEntries.length > 0
-                          ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
-                          : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
-                      }`}
+                      onClick={() => setSearchQuery("")}
+                      className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] px-2.5 py-0.5 text-[11px] font-medium cursor-pointer"
                     >
-                      <Filter className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Filters</span>
-                      {activeFacetEntries.length > 0 && (
-                        <span className="rounded-full bg-[var(--accent)] text-[var(--accent-fg)] px-1.5 text-[10px] font-semibold">
-                          {activeFacetEntries.length}
-                        </span>
-                      )}
+                      <span>Search: &ldquo;{searchQuery.trim()}&rdquo;</span>
+                      <X className="h-3 w-3 shrink-0" />
                     </button>
                   )}
-                </div>
-
-                {/* Facet Dropdowns (collapsible on < sm, always inline on sm+) */}
-                {facetOptions.length > 0 && (
-                  <div
-                    className={`${
-                      mobileFiltersOpen ? "grid" : "hidden"
-                    } sm:flex sm:flex-wrap grid-cols-2 items-center gap-2 sm:order-1`}
-                  >
-                    {facetOptions.map((facet) => (
-                      <select
-                        key={facet.key}
-                        aria-label={`Filter by ${facet.label}`}
-                        value={facetValues[facet.key] || ""}
-                        onChange={(e) =>
-                          setFacetValues((prev) => ({
-                            ...prev,
-                            [facet.key]: e.target.value,
-                          }))
-                        }
-                        className="h-9 sm:h-8 w-full sm:w-auto sm:max-w-[165px] rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 text-xs min-w-0"
-                      >
-                        <option value="">All {facet.label}</option>
-                        {facet.values.map((v) => (
-                          <option key={v.value} value={v.value}>
-                            {v.value} ({v.count})
-                          </option>
-                        ))}
-                      </select>
-                    ))}
-                  </div>
-                )}
-
-                {/* Active filter quick-clear chips on mobile when filter drawer is collapsed */}
-                {!mobileFiltersOpen && activeFacetEntries.length > 0 && (
-                  <div className="sm:hidden flex flex-wrap items-center gap-1.5">
-                    {activeFacetEntries.map(([key, val]) => (
+                  {activeFacetEntries.map(([key, val]) => {
+                    const fLabel =
+                      facetOptions.find((f) => f.key === key)?.label || key;
+                    return (
                       <button
                         key={key}
                         type="button"
                         onClick={() =>
                           setFacetValues((prev) => ({ ...prev, [key]: "" }))
                         }
-                        className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] px-2.5 py-1 text-[11px] font-medium cursor-pointer"
+                        className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] px-2.5 py-0.5 text-[11px] font-medium cursor-pointer"
                       >
-                        <span className="truncate max-w-[160px]">{val}</span>
+                        <span className="truncate max-w-[200px]">
+                          {fLabel}: {val}
+                        </span>
                         <X className="h-3 w-3 shrink-0" />
                       </button>
-                    ))}
+                    );
+                  })}
+                  {quickRules.map((rule) => {
+                    const fLabel =
+                      columnAliases[rule.field] ||
+                      datasetDef.fields.find((f) => f.key === rule.field)?.label ||
+                      rule.field;
+                    return (
+                      <button
+                        key={rule.id}
+                        type="button"
+                        onClick={() =>
+                          setQuickRules((prev) => prev.filter((r) => r.id !== rule.id))
+                        }
+                        className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] px-2.5 py-0.5 text-[11px] font-medium cursor-pointer"
+                      >
+                        <span className="truncate max-w-[220px]">
+                          {fLabel} {rule.operator.replace("_", " ")} {rule.value}
+                        </span>
+                        <X className="h-3 w-3 shrink-0" />
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery("");
+                      setFacetValues({});
+                      setQuickRules([]);
+                    }}
+                    className="text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--danger)] underline ml-1 cursor-pointer"
+                  >
+                    Clear all
+                  </button>
+                </div>
+              )}
+
+            {/* Collapsible Rich Filter Drawer (Hidden by default for clean client review) */}
+            {filtersPanelOpen && (
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/75 p-3 sm:p-3.5 space-y-3">
+                {/* Row 1: Date Range + Fetch Depth + Reset */}
+                <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2.5">
+                  <DateRangePicker
+                    preset={datePreset}
+                    startDate={startDate}
+                    endDate={endDate}
+                    dateField={dateField}
+                    dateFields={datasetDef.dateFields}
+                    timeZone={selectedProperty?.timezone}
+                    onDateFieldChange={(nextField) => setDateField(nextField)}
+                    onChange={(next) => {
+                      setDatePreset(next.preset);
+                      setStartDate(next.startDate);
+                      setEndDate(next.endDate);
+                    }}
+                  />
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex items-center gap-1.5 text-xs">
+                      <span className="text-[var(--text-muted)] shrink-0">
+                        Fetch Depth:
+                      </span>
+                      <select
+                        aria-label="Maximum API pages to fetch"
+                        value={maxPages}
+                        onChange={(e) => setMaxPages(Number(e.target.value))}
+                        className="h-9 sm:h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 text-xs"
+                      >
+                        <option value={3}>Fast (3 pages)</option>
+                        <option value={8}>Standard (8 pages)</option>
+                        <option value={15}>Deep (15 pages)</option>
+                        <option value={25}>Max (25 pages)</option>
+                      </select>
+                    </div>
+
+                    {(activeFacetEntries.length > 0 ||
+                      quickRules.length > 0 ||
+                      searchQuery.trim().length > 0) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearchQuery("");
+                          setFacetValues({});
+                          setQuickRules([]);
+                          setDraftFilterVal("");
+                        }}
+                        className="h-9 sm:h-8 px-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-xs font-medium text-[var(--text-secondary)] inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        <span>Reset Filters</span>
+                      </button>
+                    )}
                   </div>
-                )}
+                </div>
+
+                {/* Row 2: Quick Search + Many Category Facet Dropdowns */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 gap-2 pt-2 border-t border-[var(--border-subtle)]">
+                  <div className="relative">
+                    <Search
+                      className="h-3.5 w-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2"
+                      aria-hidden="true"
+                    />
+                    <input
+                      type="search"
+                      aria-label="Search all fields"
+                      placeholder="Search folio, item, guest, room..."
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      className="h-9 sm:h-8 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] pl-8 pr-2.5 text-xs"
+                    />
+                  </div>
+
+                  {facetOptions.map((facet) => (
+                    <select
+                      key={facet.key}
+                      aria-label={`Filter by ${facet.label}`}
+                      value={facetValues[facet.key] || ""}
+                      onChange={(e) =>
+                        setFacetValues((prev) => ({
+                          ...prev,
+                          [facet.key]: e.target.value,
+                        }))
+                      }
+                      className="h-9 sm:h-8 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 text-xs min-w-0"
+                    >
+                      <option value="">All {facet.label}</option>
+                      {facet.values.map((v) => (
+                        <option key={v.value} value={v.value}>
+                          {v.value} ({v.count})
+                        </option>
+                      ))}
+                    </select>
+                  ))}
+                </div>
+
+                {/* Row 3: Custom Column / Amount Condition Builder */}
+                <div className="pt-2 border-t border-[var(--border-subtle)] space-y-2">
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-2 text-xs">
+                    <span className="text-[11px] font-semibold text-[var(--text-secondary)] shrink-0">
+                      Custom Filter:
+                    </span>
+                    <select
+                      aria-label="Filter column"
+                      value={draftFilterField || datasetDef.fields[0]?.key || ""}
+                      onChange={(e) => setDraftFilterField(e.target.value)}
+                      className="h-9 sm:h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 text-xs sm:max-w-[190px]"
+                    >
+                      {datasetDef.fields.map((f) => (
+                        <option key={f.key} value={f.key}>
+                          {columnAliases[f.key] || f.label}
+                        </option>
+                      ))}
+                    </select>
+
+                    <select
+                      aria-label="Filter condition"
+                      value={draftFilterOp}
+                      onChange={(e) =>
+                        setDraftFilterOp(e.target.value as FilterOperator)
+                      }
+                      className="h-9 sm:h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 text-xs sm:max-w-[140px]"
+                    >
+                      <option value="contains">Contains</option>
+                      <option value="equals">Equals</option>
+                      <option value="not_equals">Not Equals</option>
+                      <option value="gte">Greater or Equal (&gt;=)</option>
+                      <option value="lte">Less or Equal (&lt;=)</option>
+                      <option value="gt">Greater Than (&gt;)</option>
+                      <option value="lt">Less Than (&lt;)</option>
+                      <option value="starts_with">Starts With</option>
+                    </select>
+
+                    <input
+                      type="text"
+                      aria-label="Filter value"
+                      placeholder="Value (e.g. 24776, 20, Cash)..."
+                      value={draftFilterVal}
+                      onChange={(e) => setDraftFilterVal(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && draftFilterVal.trim()) {
+                          const targetField =
+                            draftFilterField || datasetDef.fields[0]?.key;
+                          if (!targetField) return;
+                          setQuickRules((prev) => [
+                            ...prev,
+                            {
+                              id: `qr-${Date.now()}`,
+                              field: targetField,
+                              operator: draftFilterOp,
+                              value: draftFilterVal.trim(),
+                            },
+                          ]);
+                          setDraftFilterVal("");
+                        }
+                      }}
+                      className="flex-1 h-9 sm:h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 text-xs min-w-0"
+                    />
+
+                    <button
+                      type="button"
+                      disabled={!draftFilterVal.trim()}
+                      onClick={() => {
+                        const targetField =
+                          draftFilterField || datasetDef.fields[0]?.key;
+                        if (!targetField || !draftFilterVal.trim()) return;
+                        setQuickRules((prev) => [
+                          ...prev,
+                          {
+                            id: `qr-${Date.now()}`,
+                            field: targetField,
+                            operator: draftFilterOp,
+                            value: draftFilterVal.trim(),
+                          },
+                        ]);
+                        setDraftFilterVal("");
+                      }}
+                      className="h-9 sm:h-8 px-3 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold inline-flex items-center justify-center gap-1 disabled:opacity-40 cursor-pointer shrink-0"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>Add Rule</span>
+                    </button>
+                  </div>
+
+                  {quickRules.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {quickRules.map((rule) => {
+                        const fLabel =
+                          columnAliases[rule.field] ||
+                          datasetDef.fields.find((f) => f.key === rule.field)
+                            ?.label ||
+                          rule.field;
+                        return (
+                          <span
+                            key={rule.id}
+                            className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent)]/35 bg-[var(--accent-soft)] text-[var(--accent)] px-2.5 py-0.5 text-[11px] font-medium"
+                          >
+                            <span>
+                              {fLabel} {rule.operator.replace("_", " ")}{" "}
+                              <strong>{rule.value}</strong>
+                            </span>
+                            <button
+                              type="button"
+                              aria-label={`Remove ${fLabel} filter`}
+                              onClick={() =>
+                                setQuickRules((prev) =>
+                                  prev.filter((r) => r.id !== rule.id)
+                                )
+                              }
+                              className="hover:text-[var(--danger)] cursor-pointer"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               </div>
-            </div>
+            )}
           </div>
 
           {/* Print-only Header */}
@@ -1496,6 +1814,8 @@ export function ReportWorkspace({
             <PosCheckReportView
               rows={filteredRows}
               currency={selectedProperty?.currency || "USD"}
+              propertyName={selectedProperty?.name || ""}
+              propertyCode={selectedProperty?.code || ""}
             />
           ) : (
             <ReportTable

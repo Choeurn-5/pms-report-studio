@@ -1,7 +1,7 @@
 "use client";
 
-import { Fragment, useMemo, useState } from "react";
-import { CalendarDays, Receipt } from "lucide-react";
+import { Fragment, useEffect, useMemo, useState } from "react";
+import { CalendarDays, Printer, Receipt, X } from "lucide-react";
 import type { NormalizedRow } from "@/types/pms";
 
 export interface PosCheckGroup {
@@ -13,9 +13,14 @@ export interface PosCheckGroup {
   employee: string;
   guestCount: number;
   roomNo: string;
+  guestName: string;
+  outletName: string;
   billType: string;
   settlementMethod: string;
   checkTotal: number;
+  subtotalExclTax: number;
+  taxTotal: number;
+  discountTotal: number;
   itemQty: number;
   lines: NormalizedRow[];
 }
@@ -76,10 +81,29 @@ export function groupRowsIntoPosChecks(rows: NormalizedRow[]): {
         .reduce((sum, l) => sum + Number(l.extended_amt ?? 0), 0)
         .toFixed(2)
     );
+    const subtotalExclTax = Number(
+      itemLines
+        .reduce((sum, l) => sum + Number(l.base_amount ?? 0), 0)
+        .toFixed(2)
+    );
+    const taxTotal = Number(
+      itemLines
+        .reduce((sum, l) => sum + Number(l.tax_amount ?? 0), 0)
+        .toFixed(2)
+    );
+    const discountTotal = Number(
+      itemLines
+        .reduce((sum, l) => sum + Number(l.discounts ?? 0), 0)
+        .toFixed(2)
+    );
     const itemQty = Number(
       itemLines.reduce((sum, l) => sum + Number(l.qty ?? 0), 0).toFixed(2)
     );
     const roomRaw = String(first.room_no ?? "").trim();
+    const guestRaw = String(first.guest_name ?? "").trim();
+    const outletRaw = String(
+      itemLines[0]?.pos_point_name ?? first.pos_point_name ?? "POS"
+    ).trim();
 
     return {
       displayCheckNo: Number(first.check_no ?? 0),
@@ -90,9 +114,14 @@ export function groupRowsIntoPosChecks(rows: NormalizedRow[]): {
       employee: String(first.employee ?? "—"),
       guestCount: Number(first.guest_count ?? 0),
       roomNo: roomRaw && roomRaw !== "—" ? roomRaw : "",
+      guestName: guestRaw && guestRaw !== "—" ? guestRaw : "",
+      outletName: outletRaw || "POS",
       billType: String(first.bill_type ?? "POS Walk-In"),
       settlementMethod: String(first.settlement_method ?? ""),
       checkTotal,
+      subtotalExclTax,
+      taxTotal,
+      discountTotal,
       itemQty,
       lines,
     };
@@ -137,7 +166,10 @@ export function groupRowsIntoPosChecks(rows: NormalizedRow[]): {
   );
 
   const totalChecks = rawChecks.length;
-  const totalGuests = rawChecks.reduce((s, c) => s + (c.guestCount > 0 ? c.guestCount : 0), 0);
+  const totalGuests = rawChecks.reduce(
+    (s, c) => s + (c.guestCount > 0 ? c.guestCount : 0),
+    0
+  );
   const totalSales = Number(
     rawChecks.reduce((s, c) => s + c.checkTotal, 0).toFixed(2)
   );
@@ -151,14 +183,434 @@ export function groupRowsIntoPosChecks(rows: NormalizedRow[]): {
   };
 }
 
+function buildBarcodeBars(seed: number): number[] {
+  const s = String(seed || "00000");
+  const bars: number[] = [];
+  for (let i = 0; i < 36; i++) {
+    const code = s.charCodeAt(i % s.length) + i * 17;
+    bars.push((code % 3) + 1);
+  }
+  return bars;
+}
+
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function VirtualPosTicketModal({
+  ticket,
+  propertyName,
+  propertyCode,
+  currency,
+  onClose,
+}: {
+  ticket: PosCheckGroup;
+  propertyName: string;
+  propertyCode: string;
+  currency: string;
+  onClose: () => void;
+}) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const itemLines = ticket.lines.filter((l) => l.line_type !== "Settlement");
+  const settlementLines = ticket.lines.filter((l) => l.line_type === "Settlement");
+  const bars = useMemo(() => buildBarcodeBars(ticket.folioId), [ticket.folioId]);
+  const currencyLabel = currency || "USD";
+  const isRoomBill = ticket.billType === "Bill to Room";
+  const isPaid = settlementLines.length > 0;
+
+  const handlePrintTicket = () => {
+    const win = window.open("", "_blank", "width=420,height=720");
+    if (!win) return;
+
+    const itemsHtml = itemLines
+      .map((l) => {
+        const desc = escapeHtml(String(l.description ?? ""));
+        const code = escapeHtml(String(l.item_code ?? ""));
+        const qty = formatQtyPlain(Number(l.qty ?? 0));
+        const unit = formatMoneyPlain(Number(l.unit_price ?? 0));
+        const ext = formatMoneyPlain(Number(l.extended_amt ?? 0));
+        const tax = Number(l.tax_amount ?? 0);
+        const subMeta = `${code} · ${qty} × ${unit}${tax > 0 ? ` (incl. tax ${formatMoneyPlain(tax)})` : ""}`;
+        return `
+          <tr>
+            <td style="padding:3px 0;vertical-align:top;width:28px;">${qty}</td>
+            <td style="padding:3px 4px;vertical-align:top;">
+              <div style="font-weight:600;">${desc}</div>
+              <div style="font-size:10px;color:#555;">${subMeta}</div>
+            </td>
+            <td style="padding:3px 0;vertical-align:top;text-align:right;white-space:nowrap;">${ext}</td>
+          </tr>`;
+      })
+      .join("");
+
+    const settleHtml = settlementLines
+      .map((s) => {
+        const desc = escapeHtml(String(s.description ?? ""));
+        const amt = formatMoneyPlain(Math.abs(Number(s.extended_amt ?? 0)));
+        return `<div style="display:flex;justify-content:space-between;margin:2px 0;"><span>${desc}</span><span>${currencyLabel} ${amt}</span></div>`;
+      })
+      .join("");
+
+    win.document.write(`<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>POS Ticket — Folio #${ticket.folioId}</title>
+  <style>
+    @page { size: 80mm auto; margin: 4mm; }
+    body { font-family: "Courier New", Courier, "Kantumruy Pro", monospace; color: #111; margin: 0; padding: 12px; max-width: 320px; margin-inline: auto; font-size: 12px; }
+    .center { text-align: center; }
+    .divider { border-top: 1px dashed #333; margin: 8px 0; }
+    .double { border-top: 2px solid #111; border-bottom: 2px solid #111; padding: 6px 0; margin: 8px 0; font-size: 14px; font-weight: 700; display: flex; justify-content: space-between; }
+    .row { display: flex; justify-content: space-between; margin: 2px 0; }
+    table { width: 100%; border-collapse: collapse; }
+  </style>
+</head>
+<body>
+  <div class="center">
+    <div style="font-size:15px;font-weight:700;letter-spacing:0.5px;">${escapeHtml(propertyName.toUpperCase())}</div>
+    <div style="font-size:11px;color:#444;">${escapeHtml(ticket.outletName)}${propertyCode ? ` · ${escapeHtml(propertyCode)}` : ""}</div>
+    <div style="font-size:10px;margin-top:3px;letter-spacing:1px;">*** POS RECEIPT ***</div>
+  </div>
+  <div class="divider"></div>
+  <div class="row"><span>FOLIO #:</span><strong>${ticket.folioId}</strong></div>
+  <div class="row"><span>DATE / TIME:</span><span>${formatUsDate(ticket.checkDate)} ${ticket.checkTime}</span></div>
+  <div class="row"><span>CASHIER:</span><span>${escapeHtml(ticket.employee)}</span></div>
+  ${ticket.roomNo ? `<div class="row"><span>ROOM #:</span><strong>${escapeHtml(ticket.roomNo)}</strong></div>` : ""}
+  ${ticket.guestName ? `<div class="row"><span>GUEST:</span><span>${escapeHtml(ticket.guestName)}</span></div>` : ""}
+  ${ticket.guestCount > 0 ? `<div class="row"><span>GUESTS:</span><span>${ticket.guestCount}</span></div>` : ""}
+  <div class="divider"></div>
+  <table>
+    <thead>
+      <tr style="border-bottom:1px dashed #333;font-size:11px;">
+        <th style="text-align:left;padding-bottom:4px;">QTY</th>
+        <th style="text-align:left;padding-bottom:4px;">ITEM</th>
+        <th style="text-align:right;padding-bottom:4px;">AMT</th>
+      </tr>
+    </thead>
+    <tbody>${itemsHtml}</tbody>
+  </table>
+  <div class="divider"></div>
+  ${ticket.taxTotal > 0 ? `<div class="row"><span>SUBTOTAL (EXCL. TAX)</span><span>${formatMoneyPlain(ticket.subtotalExclTax)}</span></div><div class="row"><span>TAX / SERVICE</span><span>${formatMoneyPlain(ticket.taxTotal)}</span></div>` : ""}
+  ${ticket.discountTotal > 0 ? `<div class="row"><span>DISCOUNTS</span><span>-${formatMoneyPlain(ticket.discountTotal)}</span></div>` : ""}
+  <div class="double"><span>TOTAL (${currencyLabel})</span><span>${formatMoneyPlain(ticket.checkTotal)}</span></div>
+  ${settleHtml || `<div class="row"><span>STATUS</span><span>OPEN / UNPAID</span></div>`}
+  <div class="divider"></div>
+  <div class="center" style="font-size:11px;margin-top:10px;">
+    <div>* ${ticket.folioId} *</div>
+    <div style="margin-top:4px;">Thank you for your visit!</div>
+  </div>
+  <script>window.onload = function(){ window.print(); };</script>
+</body>
+</html>`);
+    win.document.close();
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="virtual-ticket-title"
+      className="no-print fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-950/60 backdrop-blur-[2px]"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-[390px] max-h-[92dvh] flex flex-col items-center gap-3"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Realistic Thermal Receipt Paper */}
+        <div className="w-full overflow-y-auto rounded-lg shadow-2xl">
+          {/* Top serrated receipt edge */}
+          <div
+            aria-hidden="true"
+            className="h-2.5 w-full"
+            style={{
+              backgroundImage:
+                "linear-gradient(135deg, transparent 33.33%, #fffdf9 33.33%, #fffdf9 66.66%, transparent 66.66%), linear-gradient(45deg, transparent 33.33%, #fffdf9 33.33%, #fffdf9 66.66%, transparent 66.66%)",
+              backgroundSize: "12px 10px",
+              backgroundPosition: "0 0, 6px 0",
+            }}
+          />
+
+          <div className="bg-[#fffdf9] text-slate-900 px-5 py-4 font-mono text-[12px] leading-relaxed">
+            {/* Close icon inside top right */}
+            <div className="flex items-start justify-between gap-2 mb-1">
+              <span className="text-[10px] uppercase tracking-widest text-slate-400">
+                POS TICKET
+              </span>
+              <button
+                type="button"
+                aria-label="Close virtual ticket"
+                onClick={onClose}
+                className="p-1 -mr-1 -mt-1 rounded-md text-slate-500 hover:text-slate-900 hover:bg-slate-200/70 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Hotel / Outlet Header */}
+            <div className="text-center space-y-0.5 pb-3 border-b border-dashed border-slate-400">
+              <h2
+                id="virtual-ticket-title"
+                className="text-base font-bold tracking-wider uppercase text-slate-950"
+              >
+                {propertyName || "HOTEL POS"}
+              </h2>
+              <div className="text-[11px] text-slate-600">
+                {ticket.outletName}
+                {propertyCode ? ` · ${propertyCode}` : ""}
+              </div>
+              <div className="inline-flex items-center gap-1.5 mt-1.5 rounded-full border border-slate-300 bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold tracking-wider uppercase text-slate-700">
+                <span>OFFICIAL GUEST CHECK</span>
+              </div>
+            </div>
+
+            {/* Folio Metadata */}
+            <div className="py-3 border-b border-dashed border-slate-400 space-y-1 text-[11.5px]">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">FOLIO NO:</span>
+                <span className="text-sm font-extrabold tracking-wide text-slate-950">
+                  #{ticket.folioId}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">DATE / TIME:</span>
+                <span className="tabular-nums font-medium">
+                  {formatUsDate(ticket.checkDate)} · {ticket.checkTime}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">CASHIER:</span>
+                <span className="font-medium">{ticket.employee}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">BILL TYPE:</span>
+                <span className="font-medium">{ticket.billType}</span>
+              </div>
+              {ticket.roomNo && (
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500">ROOM NO:</span>
+                  <span className="font-bold text-slate-950">Room {ticket.roomNo}</span>
+                </div>
+              )}
+              {ticket.guestName && (
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-slate-500 shrink-0">GUEST:</span>
+                  <span className="font-medium text-right truncate">
+                    {ticket.guestName}
+                  </span>
+                </div>
+              )}
+              {ticket.guestCount > 0 && (
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500">GUEST COUNT:</span>
+                  <span className="font-medium">{ticket.guestCount}</span>
+                </div>
+              )}
+            </div>
+
+            {/* Itemized Receipt Lines */}
+            <div className="py-3 border-b border-dashed border-slate-400">
+              <div className="grid grid-cols-[32px_1fr_72px] gap-1 pb-1.5 mb-1.5 border-b border-slate-300 text-[10.5px] font-bold uppercase text-slate-600">
+                <span>QTY</span>
+                <span>ITEM</span>
+                <span className="text-right">AMOUNT</span>
+              </div>
+
+              <div className="space-y-2">
+                {itemLines.map((line, i) => {
+                  const qty = Number(line.qty ?? 0);
+                  const unit = Number(line.unit_price ?? 0);
+                  const ext = Number(line.extended_amt ?? 0);
+                  const tax = Number(line.tax_amount ?? 0);
+                  const disc = Number(line.discounts ?? 0);
+                  return (
+                    <div key={i} className="grid grid-cols-[32px_1fr_72px] gap-1 items-start">
+                      <span className="font-semibold tabular-nums text-slate-800">
+                        {formatQtyPlain(qty)}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="font-sans font-semibold text-[12px] text-slate-900 leading-snug break-words">
+                          {String(line.description ?? "")}
+                        </div>
+                        <div className="text-[10px] text-slate-500 tabular-nums">
+                          {String(line.item_code ?? "")} · {formatQtyPlain(qty)} ×{" "}
+                          {formatMoneyPlain(unit)}
+                          {tax > 0 ? ` · tax ${formatMoneyPlain(tax)}` : ""}
+                          {disc > 0 ? ` · disc -${formatMoneyPlain(disc)}` : ""}
+                        </div>
+                      </div>
+                      <span className="text-right font-semibold tabular-nums text-slate-900">
+                        {formatMoneyPlain(ext)}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Totals Breakdown */}
+            <div className="py-3 border-b border-dashed border-slate-400 space-y-1">
+              <div className="flex items-center justify-between text-[11px] text-slate-600">
+                <span>ITEMS SOLD</span>
+                <span className="tabular-nums">{formatQtyPlain(ticket.itemQty)}</span>
+              </div>
+              {ticket.taxTotal > 0 && (
+                <>
+                  <div className="flex items-center justify-between text-[11px] text-slate-600">
+                    <span>SUBTOTAL (EXCL. TAX)</span>
+                    <span className="tabular-nums">
+                      {formatMoneyPlain(ticket.subtotalExclTax)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-slate-600">
+                    <span>TAX / SERVICE</span>
+                    <span className="tabular-nums">
+                      {formatMoneyPlain(ticket.taxTotal)}
+                    </span>
+                  </div>
+                </>
+              )}
+              {ticket.discountTotal > 0 && (
+                <div className="flex items-center justify-between text-[11px] text-rose-700">
+                  <span>DISCOUNTS</span>
+                  <span className="tabular-nums">
+                    -{formatMoneyPlain(ticket.discountTotal)}
+                  </span>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between pt-2 mt-1.5 border-t-2 border-slate-900 text-[15px] font-extrabold text-slate-950">
+                <span>TOTAL ({currencyLabel})</span>
+                <span className="tabular-nums">
+                  {formatMoneyPlain(ticket.checkTotal)}
+                </span>
+              </div>
+            </div>
+
+            {/* Payment / Settlement Section */}
+            <div className="py-3 border-b border-dashed border-slate-400 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[10.5px] font-bold uppercase text-slate-500">
+                  SETTLEMENT
+                </span>
+                <span
+                  className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                    isRoomBill
+                      ? "bg-amber-100 text-amber-800 border border-amber-300"
+                      : isPaid
+                        ? "bg-emerald-100 text-emerald-800 border border-emerald-300"
+                        : "bg-slate-200 text-slate-700 border border-slate-300"
+                  }`}
+                >
+                  {isRoomBill ? "CHARGED TO ROOM" : isPaid ? "PAID" : "OPEN"}
+                </span>
+              </div>
+
+              {settlementLines.length > 0 ? (
+                settlementLines.map((s, idx) => (
+                  <div
+                    key={idx}
+                    className="flex items-center justify-between text-[11.5px] font-medium text-slate-800"
+                  >
+                    <span className="truncate pr-2">
+                      {String(s.item_code ?? "")} · {String(s.description ?? "")}
+                    </span>
+                    <span className="tabular-nums shrink-0 font-bold">
+                      {formatMoneyPlain(Math.abs(Number(s.extended_amt ?? 0)))}
+                    </span>
+                  </div>
+                ))
+              ) : (
+                <div className="text-[11px] text-slate-500">
+                  No direct payment recorded yet
+                </div>
+              )}
+            </div>
+
+            {/* Barcode & Thank You Footer */}
+            <div className="pt-3.5 text-center space-y-1.5">
+              <div
+                aria-hidden="true"
+                className="flex items-end justify-center gap-[2px] h-9 px-6"
+              >
+                {bars.map((w, idx) => (
+                  <span
+                    key={idx}
+                    className="bg-slate-900 inline-block h-full"
+                    style={{ width: `${w}px` }}
+                  />
+                ))}
+              </div>
+              <div className="text-[11px] tracking-[0.25em] font-bold text-slate-700">
+                * {ticket.folioId} *
+              </div>
+              <div className="text-[11px] text-slate-500">
+                Thank you for dining with us!
+              </div>
+            </div>
+          </div>
+
+          {/* Bottom serrated receipt edge */}
+          <div
+            aria-hidden="true"
+            className="h-2.5 w-full"
+            style={{
+              backgroundImage:
+                "linear-gradient(-45deg, transparent 33.33%, #fffdf9 33.33%, #fffdf9 66.66%, transparent 66.66%), linear-gradient(225deg, transparent 33.33%, #fffdf9 33.33%, #fffdf9 66.66%, transparent 66.66%)",
+              backgroundSize: "12px 10px",
+              backgroundPosition: "0 0, 6px 0",
+            }}
+          />
+        </div>
+
+        {/* Action Buttons under Ticket */}
+        <div className="flex items-center justify-center gap-2.5 w-full">
+          <button
+            type="button"
+            onClick={handlePrintTicket}
+            className="flex-1 h-10 px-4 rounded-xl bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 shadow-lg hover:opacity-90 cursor-pointer"
+          >
+            <Printer className="h-3.5 w-3.5" />
+            <span>Print Ticket</span>
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="h-10 px-5 rounded-xl border border-white/20 bg-slate-900/90 text-white text-xs font-semibold hover:bg-slate-800 shadow-lg cursor-pointer"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function PosCheckReportView({
   rows,
   currency,
+  propertyName = "",
+  propertyCode = "",
 }: {
   rows: NormalizedRow[];
   currency: string;
+  propertyName?: string;
+  propertyCode?: string;
 }) {
   const [selectedDay, setSelectedDay] = useState<string>("");
+  const [activeTicket, setActiveTicket] = useState<PosCheckGroup | null>(null);
 
   const allGrouped = useMemo(() => groupRowsIntoPosChecks(rows), [rows]);
 
@@ -174,9 +626,9 @@ export function PosCheckReportView({
     return (
       <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] py-14 px-6 text-center space-y-2">
         <Receipt className="h-7 w-7 mx-auto text-[var(--text-muted)]" />
-        <p className="text-sm font-semibold">No POS checks found for this date range</p>
+        <p className="text-sm font-semibold">No POS folios found for this date range</p>
         <p className="text-xs text-[var(--text-secondary)]">
-          Try selecting a wider date range (30D, YTD, or All) or increasing Fetch Depth.
+          Click <strong>Filter</strong> above to pick another date range (30D, YTD, or All) or increase Fetch Depth.
         </p>
       </div>
     );
@@ -193,18 +645,23 @@ export function PosCheckReportView({
               POS Bills per Day ({allGrouped.dailySummaries.length}{" "}
               {allGrouped.dailySummaries.length === 1 ? "day" : "days"} ·{" "}
               {allGrouped.totalChecks} total{" "}
-              {allGrouped.totalChecks === 1 ? "check" : "checks"})
+              {allGrouped.totalChecks === 1 ? "folio" : "folios"})
             </span>
           </div>
-          {selectedDay && (
-            <button
-              type="button"
-              onClick={() => setSelectedDay("")}
-              className="no-print text-[11px] font-semibold text-[var(--accent)] hover:underline cursor-pointer"
-            >
-              Show All Days ({allGrouped.totalChecks} checks)
-            </button>
-          )}
+          <div className="flex items-center gap-3">
+            <span className="no-print text-[11px] text-[var(--text-muted)] hidden sm:inline">
+              Tip: Click any Folio # to open its POS ticket
+            </span>
+            {selectedDay && (
+              <button
+                type="button"
+                onClick={() => setSelectedDay("")}
+                className="no-print text-[11px] font-semibold text-[var(--accent)] hover:underline cursor-pointer"
+              >
+                Show All Days ({allGrouped.totalChecks} folios)
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="flex flex-wrap gap-1.5">
@@ -237,16 +694,16 @@ export function PosCheckReportView({
         </div>
       </div>
 
-      {/* Exact POS Check Detail Sheet (matches legacy POS check template) */}
+      {/* Exact POS Folio Detail Sheet */}
       <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden shadow-xs">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[760px] border-collapse text-xs sm:text-[13px] text-[var(--text-primary)]">
             <thead>
               <tr className="border-b-2 border-[var(--border-strong)] bg-[var(--bg-elevated)]/60">
-                <th className="py-2.5 pl-4 pr-2 text-left font-bold underline underline-offset-4 w-[11%]">
+                <th className="py-2.5 pl-4 pr-2 text-left font-bold underline underline-offset-4 w-[13%]">
                   Item
                 </th>
-                <th className="py-2.5 px-2 text-left font-bold underline underline-offset-4 w-[31%]">
+                <th className="py-2.5 px-2 text-left font-bold underline underline-offset-4 w-[29%]">
                   Description
                 </th>
                 <th className="py-2.5 px-2 text-left font-bold underline underline-offset-4 w-[12%]">
@@ -273,16 +730,21 @@ export function PosCheckReportView({
             <tbody>
               {activeData.checks.map((chk) => (
                 <Fragment key={chk.folioId}>
-                  {/* Check Header Row */}
+                  {/* Folio Header Row */}
                   <tr className="bg-[var(--bg-canvas)]/70 font-semibold">
                     <td className="pt-3 pb-1.5 pl-4 pr-2 whitespace-nowrap">
-                      <span>Check: {chk.displayCheckNo}</span>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTicket(chk)}
+                        title="Click to open virtual POS receipt ticket"
+                        className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 -ml-1.5 font-bold text-[var(--accent)] hover:bg-[var(--accent-soft)] hover:underline underline-offset-2 transition-colors cursor-pointer"
+                      >
+                        <Receipt className="h-3.5 w-3.5 shrink-0 no-print" aria-hidden="true" />
+                        <span className="font-mono">Folio: {chk.folioId}</span>
+                      </button>
                     </td>
                     <td className="pt-3 pb-1.5 px-2 whitespace-nowrap" colSpan={2}>
                       <span>Employee: {chk.employee}</span>
-                      <span className="ml-2 text-[11px] font-normal text-[var(--text-muted)] font-mono">
-                        (Folio #{chk.folioId})
-                      </span>
                     </td>
                     <td className="pt-3 pb-1.5 px-2 text-right whitespace-nowrap" colSpan={2}>
                       <span>Guest Count:</span>
@@ -291,7 +753,7 @@ export function PosCheckReportView({
                       </span>
                     </td>
                     <td className="pt-3 pb-1.5 px-2 text-right whitespace-nowrap" colSpan={2}>
-                      <span>Check Total:</span>
+                      <span>Folio Total:</span>
                     </td>
                     <td className="pt-3 pb-1.5 pl-2 pr-4 text-right font-mono tabular-nums whitespace-nowrap">
                       {formatMoneyPlain(chk.checkTotal)}
@@ -379,11 +841,11 @@ export function PosCheckReportView({
           </table>
         </div>
 
-        {/* Boxed Grand Total Footer (matches bottom bar of template) */}
+        {/* Boxed Grand Total Footer */}
         <div className="p-3 sm:p-4 bg-[var(--bg-surface)]">
           <div className="rounded-lg border-2 border-[var(--border-strong)] px-4 py-2.5 flex flex-wrap items-center justify-between gap-4 text-xs sm:text-sm font-bold">
             <div className="flex items-center gap-3">
-              <span>Total Checks:</span>
+              <span>Total Folios:</span>
               <span className="font-mono tabular-nums">
                 {activeData.totalChecks}
               </span>
@@ -404,6 +866,17 @@ export function PosCheckReportView({
           </div>
         </div>
       </div>
+
+      {/* Virtual POS Thermal Ticket Modal */}
+      {activeTicket && (
+        <VirtualPosTicketModal
+          ticket={activeTicket}
+          propertyName={propertyName}
+          propertyCode={propertyCode}
+          currency={currency}
+          onClose={() => setActiveTicket(null)}
+        />
+      )}
     </div>
   );
 }

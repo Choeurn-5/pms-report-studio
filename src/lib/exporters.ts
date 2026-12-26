@@ -546,12 +546,12 @@ export function exportPosChecksXlsx(payload: ExportPayload) {
 
   for (const chk of grouped.checks) {
     detailRows.push([
-      `Check: ${chk.displayCheckNo}`,
-      `Employee: ${chk.employee} (Folio #${chk.folioId})`,
+      `Folio: ${chk.folioId}`,
+      `Employee: ${chk.employee}`,
       formatUsDate(chk.checkDate),
       chk.checkTime,
       chk.guestCount > 0 ? `Guests: ${chk.guestCount}` : "",
-      "Check Total:",
+      "Folio Total:",
       "",
       chk.checkTotal,
     ]);
@@ -571,7 +571,7 @@ export function exportPosChecksXlsx(payload: ExportPayload) {
   }
 
   detailRows.push([
-    `Total Checks: ${grouped.totalChecks}`,
+    `Total Folios: ${grouped.totalChecks}`,
     "",
     "",
     "",
@@ -758,7 +758,7 @@ export function exportPosChecksPdf(payload: ExportPayload) {
         ctx.fillText(
           fitCanvasText(
             ctx,
-            `${payload.propertyName} (${payload.propertyCode})  ·  ${payload.dateRangeLabel}  ·  ${grouped.totalChecks} POS Checks`,
+            `${payload.propertyName} (${payload.propertyCode})  ·  ${payload.dateRangeLabel}  ·  ${grouped.totalChecks} POS Folios`,
             contentW
           ),
           marginX,
@@ -796,9 +796,9 @@ export function exportPosChecksPdf(payload: ExportPayload) {
           ctx.font = `700 8.5pt ${fontStack}`;
           ctx.textBaseline = "middle";
           ctx.textAlign = "left";
-          ctx.fillText(`Check:  ${chk.displayCheckNo}`, marginX + 2, y + 12);
+          ctx.fillText(`Folio:  ${chk.folioId}`, marginX + 2, y + 12);
           ctx.fillText(
-            `Employee:  ${chk.employee}  (Folio #${chk.folioId})`,
+            `Employee:  ${chk.employee}`,
             marginX + colWidths[0] + 2,
             y + 12
           );
@@ -815,7 +815,7 @@ export function exportPosChecksPdf(payload: ExportPayload) {
           );
           ctx.textAlign = "right";
           ctx.fillText(
-            "Check Total:",
+            "Folio Total:",
             marginX + contentW - colWidths[7] - 6,
             y + 12
           );
@@ -856,7 +856,7 @@ export function exportPosChecksPdf(payload: ExportPayload) {
           ctx.font = `700 9pt ${fontStack}`;
           ctx.textBaseline = "middle";
           ctx.textAlign = "left";
-          ctx.fillText(`Total Checks:     ${grouped.totalChecks}`, marginX + 10, y + 12);
+          ctx.fillText(`Total Folios:     ${grouped.totalChecks}`, marginX + 10, y + 12);
           ctx.textAlign = "center";
           ctx.fillText(
             `Total Guests:     ${grouped.totalGuests > 0 ? grouped.totalGuests : "—"}`,
