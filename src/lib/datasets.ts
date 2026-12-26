@@ -3133,21 +3133,15 @@ export function buildBreakfastBreakdownRows(input: {
     }
   }
 
-  // Collect all physical rooms dynamically (skip connecting aliases like "123-125" unless occupied)
-  const physicalRooms = new Set<string>();
+  // Collect only occupied rooms dynamically
   const activeByRoom = new Map<string, NormalizedRow>();
 
   for (const r of uniqueRes) {
     const rm = String(r.roomno ?? "").trim();
     if (!rm || rm === "-" || rm === "—") continue;
-    const isConnectingAlias = /^\d+\s*-\s*\d+$/.test(rm);
     const st = Number(r.state ?? 0);
     const cin = extractYmd(r.cindate) || "";
     const cout = extractYmd(r.coutdate) || "";
-
-    if (!isConnectingAlias) {
-      physicalRooms.add(rm);
-    }
 
     // Overnight guest eligible for morning breakfast on breakfastDate: cindate < breakfastDate && coutdate >= breakfastDate
     const eligible =
@@ -3160,7 +3154,6 @@ export function buildBreakfastBreakdownRows(input: {
       cout >= breakfastDate;
 
     if (eligible) {
-      physicalRooms.add(rm);
       const existing = activeByRoom.get(rm);
       // Prefer checked-in (state 1) over reserved/checked-out if room overlaps
       if (!existing || (Number(existing.state) !== 1 && st === 1)) {
@@ -3169,7 +3162,7 @@ export function buildBreakfastBreakdownRows(input: {
     }
   }
 
-  const sortedRooms = Array.from(physicalRooms).sort((a, b) => {
+  const sortedRooms = Array.from(activeByRoom.keys()).sort((a, b) => {
     // Keep numbered hotel rooms before villa codes (01..06 / V.1..V.6) just like the PDF
     const aNum = /^\d{3,}$/.test(a);
     const bNum = /^\d{3,}$/.test(b);
@@ -3182,29 +3175,7 @@ export function buildBreakfastBreakdownRows(input: {
   );
 
   return sortedRooms.map((roomNo): NormalizedRow => {
-    const res = activeByRoom.get(roomNo);
-    if (!res) {
-      return {
-        breakfast_date: breakfastDate,
-        guest_name: "",
-        roomno: roomNo,
-        real_adult: 0,
-        real_kid: 0,
-        bf_adult: 0,
-        bf_kid: 0,
-        nationality: "",
-        company: "",
-        promo_note: "",
-        coutdate: "",
-        cindate: "",
-        is_checking_out: false,
-        is_occupied: false,
-        breakfast_status: "Vacant",
-        roomtype: "",
-        reservation_id: 0,
-        usernote: "",
-      };
-    }
+    const res = activeByRoom.get(roomNo)!;
 
     const note = String(res.usernote ?? "").trim();
     const realAdult = Number(res.nadult ?? 0);

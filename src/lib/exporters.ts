@@ -1218,8 +1218,9 @@ export function exportBreakfastXlsx(payload: ExportPayload) {
   ];
 
   let realA = 0, realK = 0, bfA = 0, bfK = 0;
-  for (const r of payload.rows) {
-    const occ = Boolean(r.is_occupied);
+  const occupiedRows = payload.rows.filter((r) => Boolean(r.is_occupied));
+  for (const r of occupiedRows) {
+    const occ = true;
     const ra = occ ? Number(r.real_adult ?? 0) : 0;
     const rk = occ ? Number(r.real_kid ?? 0) : 0;
     const ba = occ ? Number(r.bf_adult ?? 0) : 0;
@@ -1282,6 +1283,7 @@ export function exportBreakfastPdf(payload: ExportPayload) {
   doc.text(title, pageW / 2, 40, { align: "center" });
 
   let realA = 0, realK = 0, bfA = 0, bfK = 0;
+  const occupiedRows = payload.rows.filter((r) => Boolean(r.is_occupied));
   const body: (
     | string
     | {
@@ -1293,8 +1295,8 @@ export function exportBreakfastPdf(payload: ExportPayload) {
           lineWidth?: number;
         };
       }
-  )[][] = payload.rows.map((r) => {
-    const occ = Boolean(r.is_occupied);
+  )[][] = occupiedRows.map((r) => {
+    const occ = true;
     const ra = occ ? Number(r.real_adult ?? 0) : 0;
     const rk = occ ? Number(r.real_kid ?? 0) : 0;
     const ba = occ ? Number(r.bf_adult ?? 0) : 0;

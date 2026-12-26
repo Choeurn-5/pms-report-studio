@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Coffee, Eye, EyeOff, Users } from "lucide-react";
+import { Coffee, Users } from "lucide-react";
 import type { NormalizedRow } from "@/types/pms";
 
 const LONG_MONTHS = [
@@ -51,18 +51,16 @@ export function BreakfastBreakdownView({
 }: {
   rows: NormalizedRow[];
 }) {
-  const [showVacant, setShowVacant] = useState(true);
   const [overrides, setOverrides] = useState<
     Record<string, { bfAdult: number; bfKid: number }>
   >({});
 
   const breakfastDate = String(rows[0]?.breakfast_date ?? "");
 
-  const displayRows = useMemo(() => {
-    return showVacant
-      ? rows
-      : rows.filter((r) => Boolean(r.is_occupied));
-  }, [rows, showVacant]);
+  const displayRows = useMemo(
+    () => rows.filter((r) => Boolean(r.is_occupied)),
+    [rows]
+  );
 
   const totals = useMemo(() => {
     let occupiedCount = 0;
@@ -145,22 +143,9 @@ export function BreakfastBreakdownView({
           <span className="hidden sm:inline text-[11px] text-[var(--text-muted)]">
             Click a room&apos;s BF Include cell to toggle Breakfast / Room Only
           </span>
-          <button
-            type="button"
-            onClick={() => setShowVacant((v) => !v)}
-            className={`h-8 px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
-              showVacant
-                ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
-                : "border-[var(--border-strong)] bg-[var(--bg-canvas)] text-[var(--text-secondary)]"
-            }`}
-          >
-            {showVacant ? (
-              <Eye className="h-3.5 w-3.5" />
-            ) : (
-              <EyeOff className="h-3.5 w-3.5" />
-            )}
-            <span>{showVacant ? "Showing Vacant Rooms" : "Occupied Only"}</span>
-          </button>
+          <span className="h-8 px-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] text-[11px] font-semibold text-[var(--text-secondary)] inline-flex items-center gap-1.5">
+            Occupied Only
+          </span>
         </div>
       </div>
 

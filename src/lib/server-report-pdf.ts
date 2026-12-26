@@ -407,8 +407,9 @@ export function buildServerReportPackage(input: {
     const titleDate = dm ? `${Number(dm[3])} ${monthsLong[Number(dm[2]) - 1] ?? dm[2]} ${dm[1]}` : bfDate;
 
     let occupied = 0, outToday = 0, realA = 0, realK = 0, bfA = 0, bfK = 0;
-    const body = rows.map((r) => {
-      const occ = Boolean(r.is_occupied);
+    const occupiedRows = rows.filter((r) => Boolean(r.is_occupied));
+    const body = occupiedRows.map((r) => {
+      const occ = true;
       if (occ) {
         occupied += 1;
         if (r.is_checking_out) outToday += 1;
