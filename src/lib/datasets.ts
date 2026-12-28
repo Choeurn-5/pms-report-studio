@@ -3510,6 +3510,15 @@ export function isHiddenRoomType(
   return isDefaultHiddenRoomType(rt, rm);
 }
 
+export function isRetiredRoomNumber(roomNo: string): boolean {
+  const rm = roomNo.trim();
+  if (!rm || rm === "-" || rm === "—") return false;
+  if (/^\d+\s*[-+]\s*\d+$/.test(rm)) return true;
+  return /(^|[\s\-_/])(old|deleted?|to\s+be\s+delete\w*|retired|inactive|closed)([\s\-_/]|$)/i.test(
+    rm
+  );
+}
+
 /**
  * Builds Room Type Analysis and Daily Analysis rows for the Revenue Analysis template:
  * - "Total Room" (formerly "Available" capacity)
@@ -3563,7 +3572,7 @@ export function buildRevenueAnalysisRows(input: {
 
   // Detect distinct physical rooms & room types dynamically from PMS reservations
   const resById = new Map<number, NormalizedRow>();
-  const roomsByType = new Map<string, Set<string>>();
+  const roomTypeVotes = new Map<string, Map<string, { weight: number; latestCin: string }>>();
   const allPhysicalRooms = new Set<string>();
   const allRoomTypes = new Set<string>();
   const activeResList: NormalizedRow[] = [];
@@ -3577,17 +3586,47 @@ export function buildRevenueAnalysisRows(input: {
     if (isHiddenRoomType(rt, rm, input.hiddenRoomTypes)) continue;
 
     allRoomTypes.add(rt);
-    const isConnectingNumeric = /^\d+\s*-\s*\d+$/.test(rm);
+    const inactive = isInactiveResState(r);
     const validRoom = Boolean(rm && rm !== "-" && rm !== "—");
-    if (validRoom && !isConnectingNumeric) {
+    if (validRoom && !isRetiredRoomNumber(rm)) {
       allPhysicalRooms.add(rm);
-      const set = roomsByType.get(rt) ?? new Set<string>();
-      set.add(rm);
-      roomsByType.set(rt, set);
+      const cin = extractYmd(r.cindate) || "";
+      let votes = roomTypeVotes.get(rm);
+      if (!votes) {
+        votes = new Map();
+        roomTypeVotes.set(rm, votes);
+      }
+      const cur = votes.get(rt) ?? { weight: 0, latestCin: "" };
+      cur.weight += inactive ? 1 : 10;
+      if (cin > cur.latestCin) cur.latestCin = cin;
+      votes.set(rt, cur);
     }
 
-    if (isInactiveResState(r)) continue;
+    if (inactive) continue;
     activeResList.push(r);
+  }
+
+  // Assign each physical room to exactly one room type so renames/moves never double-count inventory
+  const roomsByType = new Map<string, Set<string>>();
+  for (const [rm, votes] of roomTypeVotes.entries()) {
+    let bestRt = "";
+    let bestWeight = -1;
+    let bestCin = "";
+    for (const [rt, v] of votes.entries()) {
+      if (
+        v.latestCin > bestCin ||
+        (v.latestCin === bestCin && v.weight > bestWeight)
+      ) {
+        bestRt = rt;
+        bestWeight = v.weight;
+        bestCin = v.latestCin;
+      }
+    }
+    if (bestRt) {
+      const set = roomsByType.get(bestRt) ?? new Set<string>();
+      set.add(rm);
+      roomsByType.set(bestRt, set);
+    }
   }
 
   const typeStats = new Map<string, { rented: number; revenue: number; maxDaily: number }>();

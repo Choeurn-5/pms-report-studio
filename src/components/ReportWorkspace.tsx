@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Building2,
@@ -66,6 +66,11 @@ import {
   type ExportPayload,
 } from "@/lib/exporters";
 import { applyCalculatedFields, applyFilterRules } from "@/lib/formula";
+import {
+  recomputeRevenueFromCache,
+  syncRevenueAnalysis,
+  type RevenueSyncProgress,
+} from "@/lib/revenue-sync";
 import type {
   AggregationType,
   CalculatedFieldDef,
@@ -293,6 +298,11 @@ export function ReportWorkspace({
     truncated: boolean;
     fetchedAt: string;
   } | null>(null);
+  const [revenueSyncProgress, setRevenueSyncProgress] =
+    useState<RevenueSyncProgress | null>(null);
+  const [syncBackendEnabled, setSyncBackendEnabled] = useState(false);
+  const revenueAbortRef = useRef<AbortController | null>(null);
+  const revenueSyncRunningRef = useRef(false);
   const [sheetSyncMeta, setSheetSyncMeta] = useState<{
     sheetConfigured: boolean;
     sheetUrl?: string;
@@ -422,8 +432,10 @@ export function ReportWorkspace({
             const propJson = (await propRes.json()) as {
               properties?: PublicPropertyConfig[];
               health?: { persistent?: boolean };
+              syncBackend?: boolean;
               error?: string;
             };
+            if (active && propJson.syncBackend) setSyncBackendEnabled(true);
             if (!propRes.ok || !propJson.properties || propJson.properties.length === 0) {
               if (active) {
                 setProperties([]);
@@ -468,7 +480,9 @@ export function ReportWorkspace({
             const propJson = (await propRes.json()) as {
               properties?: PublicPropertyConfig[];
               health?: { persistent?: boolean };
+              syncBackend?: boolean;
             };
+            if (active && propJson.syncBackend) setSyncBackendEnabled(true);
             props = (propJson.properties ?? []).slice(0, 1);
             isDurable = Boolean(propJson.health?.persistent);
             if (props.length === 0) {
@@ -528,7 +542,9 @@ export function ReportWorkspace({
         const propJson = (await propRes.json()) as {
           properties?: PublicPropertyConfig[];
           health?: { persistent?: boolean };
+          syncBackend?: boolean;
         };
+        if (active && propJson.syncBackend) setSyncBackendEnabled(true);
         const tplJson = (await tplRes.json()) as { templates?: ReportTemplate[] };
 
         if (!active) return;
@@ -626,9 +642,75 @@ export function ReportWorkspace({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [exportMenuOpen]);
 
+  // Progressive IndexedDB sync specifically for Revenue Analysis (all properties, all dates, zero timeouts)
+  const runRevenueSync = useCallback(
+    async (
+      syncMode: "auto" | "delta" | "full" | "older",
+      forceRefresh = false,
+      silent = false
+    ) => {
+      if (!selectedProperty) return;
+      if (silent && revenueSyncRunningRef.current) return;
+
+      revenueAbortRef.current?.abort();
+      const controller = new AbortController();
+      revenueAbortRef.current = controller;
+      revenueSyncRunningRef.current = true;
+
+      if (!silent) {
+        setQueryError(null);
+      }
+
+      try {
+        await syncRevenueAnalysis({
+          property: selectedProperty,
+          clientToken: mode === "portal" ? initialClientToken : undefined,
+          startDate: startDate || endDate,
+          endDate: endDate || startDate,
+          mode: syncMode,
+          forceRefresh,
+          signal: controller.signal,
+          onUpdate: ({ rows: nextRows, progress }) => {
+            if (controller.signal.aborted && progress.phase !== "stopped") return;
+            setRawRows(nextRows);
+            setRevenueSyncProgress(progress);
+            setQueryLoading(false);
+            setFetchMeta({
+              pagesFetched: progress.pagesFetched,
+              totalRawRows: progress.resCount + progress.chgCount,
+              truncated: !progress.resReachedEnd || !progress.chgReachedEnd,
+              fetchedAt: progress.fetchedAt ?? new Date().toISOString(),
+            });
+          },
+        });
+      } finally {
+        if (revenueAbortRef.current === controller) {
+          revenueSyncRunningRef.current = false;
+        }
+      }
+    },
+    [selectedProperty, mode, initialClientToken, startDate, endDate]
+  );
+
+  // Abort background revenue sync when leaving Revenue Analysis or unmounting
+  useEffect(() => {
+    if (dataset !== "revenue_analysis") {
+      revenueAbortRef.current?.abort();
+      revenueSyncRunningRef.current = false;
+    }
+    return () => {
+      revenueAbortRef.current?.abort();
+      revenueSyncRunningRef.current = false;
+    };
+  }, [dataset, selectedPropertyId]);
+
   // Fetch live PMS data whenever property, dataset, date range, or maxPages changes
   const runQuery = useCallback(async (forceRefresh = false, silent = false) => {
     if (!selectedProperty) return;
+    if (dataset === "revenue_analysis" && !syncBackendEnabled) {
+      await runRevenueSync(silent ? "delta" : "auto", forceRefresh, silent);
+      return;
+    }
     await Promise.resolve();
     if (!silent) {
       setQueryLoading(true);
@@ -674,7 +756,17 @@ export function ReportWorkspace({
         setQueryLoading(false);
       }
     }
-  }, [selectedProperty, mode, initialClientToken, dataset, startDate, endDate, dateField]);
+  }, [
+    selectedProperty,
+    mode,
+    initialClientToken,
+    dataset,
+    startDate,
+    endDate,
+    dateField,
+    runRevenueSync,
+    syncBackendEnabled,
+  ]);
 
   useEffect(() => {
     if (bootLoading || !selectedProperty) return;
@@ -2104,7 +2196,53 @@ export function ReportWorkspace({
               propertyName={selectedProperty?.name || ""}
               currency={selectedProperty?.currency || "USD"}
               isAdmin={mode === "studio"}
-              onRoomTypesSaved={() => void runQuery(true)}
+              truncated={fetchMeta?.truncated}
+              pagesFetched={fetchMeta?.pagesFetched}
+              syncProgress={syncBackendEnabled ? null : revenueSyncProgress}
+              onSyncOlder={
+                syncBackendEnabled
+                  ? undefined
+                  : () => void runRevenueSync("older", false, false)
+              }
+              onFullResync={
+                syncBackendEnabled
+                  ? undefined
+                  : () => void runRevenueSync("full", true, false)
+              }
+              onStopSync={
+                syncBackendEnabled
+                  ? undefined
+                  : () => {
+                      revenueAbortRef.current?.abort();
+                      revenueSyncRunningRef.current = false;
+                    }
+              }
+              onRoomTypesSaved={async (nextHiddenRoomTypes) => {
+                if (!selectedProperty) return;
+                const updatedProp =
+                  nextHiddenRoomTypes !== undefined
+                    ? { ...selectedProperty, hiddenRoomTypes: nextHiddenRoomTypes }
+                    : selectedProperty;
+                if (nextHiddenRoomTypes !== undefined) {
+                  setProperties((prev) =>
+                    prev.map((p) =>
+                      p.id === selectedProperty.id
+                        ? { ...p, hiddenRoomTypes: nextHiddenRoomTypes }
+                        : p
+                    )
+                  );
+                }
+                if (syncBackendEnabled) {
+                  await runQuery(true);
+                  return;
+                }
+                const cached = await recomputeRevenueFromCache({
+                  property: updatedProp,
+                  startDate: startDate || endDate,
+                  endDate: endDate || startDate,
+                });
+                setRawRows(cached.rows);
+              }}
             />
           ) : dataset === "night_audit" && !groupBy ? (
             <NightAuditReportView

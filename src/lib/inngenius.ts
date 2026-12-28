@@ -21,6 +21,10 @@ import {
   maybeAutoSyncNewProducts,
   mergeProductSheetOntoCatalogRows,
 } from "@/lib/product-sheet";
+import {
+  fetchRevenueAnalysisFromSyncBackend,
+  isSyncBackendConfigured,
+} from "@/lib/sync-client";
 import type {
   CombinedDatasetKey,
   DatasetKey,
@@ -32,8 +36,10 @@ import type {
 const DEFAULT_BASE_URL = "https://app.inngeniuspms.com/hoteldesk/db.jsp";
 const PAGE_SIZE = 200;
 const CATALOG_TTL_MS = 5 * 60 * 1000;
+const HISTORICAL_PAGE_TTL_MS = 15 * 60 * 1000;
 const DEFAULT_PAGE_TTL_MS = 15 * 1000;
-const MAX_CACHE_ENTRIES = 400;
+const MAX_CACHE_ENTRIES = 1200;
+const PAGE_FETCH_TIMEOUT_MS = 45000;
 
 interface CachedPageEntry {
   expiresAt: number;
@@ -43,8 +49,11 @@ interface CachedPageEntry {
 const pageCache = new Map<string, CachedPageEntry>();
 const inFlightPages = new Map<string, Promise<Record<string, unknown>[]>>();
 
-function getPageTtlMs(meta: RawDatasetKey): number {
+function getPageTtlMs(meta: RawDatasetKey, page = 0): number {
   if (meta === "FullProductList") return CATALOG_TTL_MS;
+  if (page >= 10 && (meta === "chargesdb" || meta === "reservationdetaileddb")) {
+    return HISTORICAL_PAGE_TTL_MS;
+  }
   if (meta === "reservationdetaileddb" || meta === "shift_activations") {
     return 60 * 1000;
   }
@@ -113,56 +122,83 @@ async function fetchSinglePage(
 
   const runFetch = async (): Promise<Record<string, unknown>[]> => {
     const url = buildInnGeniusUrl(baseUrl, pid, meta, page);
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 20000);
+    let lastError: unknown;
 
-    try {
-      const res = await fetch(url, {
-        method: "GET",
-        headers: {
-          Authorization: authHeader,
-          Accept: "application/json",
-        },
-        cache: "no-store",
-        signal: controller.signal,
-      });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), PAGE_FETCH_TIMEOUT_MS);
 
-      const text = await res.text();
-      if (!res.ok) {
-        if (res.status === 429 && existingCached) {
-          // Gracefully serve last fresh page if InnGenius briefly rate-limits a live sync
-          return existingCached.rows;
+      try {
+        const res = await fetch(url, {
+          method: "GET",
+          headers: {
+            Authorization: authHeader,
+            Accept: "application/json",
+          },
+          cache: "no-store",
+          signal: controller.signal,
+        });
+
+        const text = await res.text();
+        if (!res.ok) {
+          if (res.status === 429) {
+            if (existingCached) {
+              // Gracefully serve last fresh page if InnGenius briefly rate-limits a live sync
+              return existingCached.rows;
+            }
+            if (attempt === 0) {
+              const retryAfterSec = Number(res.headers.get("retry-after") || "0");
+              const waitMs = Math.min(12000, Math.max(2500, retryAfterSec * 1000));
+              await new Promise((r) => setTimeout(r, waitMs));
+              continue;
+            }
+          }
+          let msg = `InnGenius API responded with HTTP ${res.status}`;
+          try {
+            const parsed = JSON.parse(text) as { error?: string };
+            if (parsed.error) msg = parsed.error;
+          } catch {
+            // ignore JSON parse error
+          }
+          throw new Error(msg);
         }
-        let msg = `InnGenius API responded with HTTP ${res.status}`;
-        try {
-          const parsed = JSON.parse(text) as { error?: string };
-          if (parsed.error) msg = parsed.error;
-        } catch {
-          // ignore JSON parse error
+
+        const parsed = JSON.parse(text) as unknown;
+        if (
+          parsed &&
+          typeof parsed === "object" &&
+          !Array.isArray(parsed) &&
+          "error" in parsed
+        ) {
+          throw new Error(String((parsed as { error: unknown }).error));
         }
-        throw new Error(msg);
-      }
 
-      const parsed = JSON.parse(text) as unknown;
-      if (
-        parsed &&
-        typeof parsed === "object" &&
-        !Array.isArray(parsed) &&
-        "error" in parsed
-      ) {
-        throw new Error(String((parsed as { error: unknown }).error));
-      }
+        if (!Array.isArray(parsed)) {
+          throw new Error("Unexpected response format from InnGenius PMS");
+        }
 
-      if (!Array.isArray(parsed)) {
-        throw new Error("Unexpected response format from InnGenius PMS");
+        const rows = parsed as Record<string, unknown>[];
+        setPageCache(cacheKey, rows, getPageTtlMs(meta, page));
+        return rows;
+      } catch (err) {
+        lastError = err;
+        const msg = err instanceof Error ? err.message : "";
+        const isTransient =
+          attempt === 0 &&
+          (msg.includes("fetch failed") ||
+            msg.includes("aborted") ||
+            (err instanceof Error && err.name === "AbortError"));
+        if (isTransient) {
+          await new Promise((r) => setTimeout(r, 1500));
+          continue;
+        }
+        throw err;
+      } finally {
+        clearTimeout(timeout);
       }
-
-      const rows = parsed as Record<string, unknown>[];
-      setPageCache(cacheKey, rows, getPageTtlMs(meta));
-      return rows;
-    } finally {
-      clearTimeout(timeout);
     }
+
+    throw lastError instanceof Error ? lastError : new Error("InnGenius fetch failed");
   };
 
   const promise = runFetch().finally(() => {
@@ -718,26 +754,133 @@ async function fetchCombinedDataset(options: {
     };
   }
 
+async function fetchDeepRevenueRawDataset(options: {
+  property: PropertyConfig;
+  dataset: "reservationdetaileddb" | "chargesdb";
+  authHeader: string;
+  stopStartDate?: string;
+  maxPages: number;
+  batchSize?: number;
+  forceRefresh?: boolean;
+}): Promise<FetchDatasetResult> {
+  const {
+    property,
+    dataset,
+    authHeader,
+    stopStartDate,
+    maxPages,
+    batchSize = 3,
+    forceRefresh = false,
+  } = options;
+  const clampedMaxPages = Math.max(1, Math.min(140, maxPages));
+  const rawCollected: Record<string, unknown>[] = [];
+  let pagesFetched = 0;
+  let truncated = false;
+
+  for (let startP = 0; startP < clampedMaxPages; startP += batchSize) {
+    const pageNums: number[] = [];
+    for (let k = startP; k < startP + batchSize && k < clampedMaxPages; k++) {
+      pageNums.push(k);
+    }
+
+    const batchResults = await Promise.all(
+      pageNums.map((pg) =>
+        fetchSinglePage(
+          property.baseUrl,
+          property.pid,
+          dataset,
+          pg,
+          authHeader,
+          // Keep historical pages cached on normal refresh for fast large-hotel queries
+          forceRefresh && pg < 6
+        )
+      )
+    );
+
+    let reachedEnd = false;
+    for (let i = 0; i < batchResults.length; i++) {
+      const pageRows = batchResults[i];
+      pagesFetched += 1;
+      if (pageRows.length === 0) {
+        reachedEnd = true;
+        break;
+      }
+      rawCollected.push(...pageRows);
+      if (pageRows.length < PAGE_SIZE) {
+        reachedEnd = true;
+        break;
+      }
+      if (stopStartDate) {
+        const normalizedPage = normalizeDatasetRows(dataset, pageRows);
+        const dates = normalizedPage
+          .map((r) => extractYmd(String(r.created_day ?? "")))
+          .filter((d): d is string => Boolean(d));
+        if (dates.length > 0) {
+          const newestOnPage = dates.reduce((a, b) => (a > b ? a : b));
+          if (newestOnPage < stopStartDate) {
+            reachedEnd = true;
+            break;
+          }
+        }
+      }
+      if (pageNums[i] === clampedMaxPages - 1) {
+        truncated = true;
+      }
+    }
+
+    if (reachedEnd) break;
+  }
+
+  let normalized = normalizeDatasetRows(dataset, rawCollected);
+  if (dataset === "chargesdb") {
+    const seen = new Set<string>();
+    normalized = normalized.filter((r) => {
+      const k = `${r.id}|${r.typeofcharge}|${r.tax_id ?? ""}|${r.folioitem_id}|${r.amount}|${r.tax}|${r.product}`;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  } else {
+    const seen = new Set<number>();
+    normalized = normalized.filter((r) => {
+      const id = Number(r.id) || 0;
+      if (id > 0) {
+        if (seen.has(id)) return false;
+        seen.add(id);
+      }
+      return true;
+    });
+  }
+
+  return {
+    rows: normalized,
+    pagesFetched,
+    totalRawRows: rawCollected.length,
+    truncated,
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
   if (dataset === "revenue_analysis") {
-    const safeStopDate = startDate ? addDaysYmd(startDate, -1) : undefined;
-    const [resRes, chargesRes] = await Promise.all([
-      fetchRawDataset({
-        property,
-        dataset: "reservationdetaileddb",
-        authHeader,
-        maxPages: Math.max(maxPages, 25),
-        forceRefresh,
-      }),
-      fetchRawDataset({
-        property,
-        dataset: "chargesdb",
-        authHeader,
-        stopDateField: "created_day",
-        stopStartDate: safeStopDate ? addDaysYmd(safeStopDate, -120) : undefined,
-        maxPages: Math.max(maxPages, 30),
-        forceRefresh,
-      }),
-    ]);
+    const safeStart = startDate || endDate;
+    const resRes = await fetchDeepRevenueRawDataset({
+      property,
+      dataset: "reservationdetaileddb",
+      authHeader,
+      stopStartDate: safeStart ? addDaysYmd(safeStart, -180) : undefined,
+      maxPages: 25,
+      batchSize: 3,
+      forceRefresh,
+    });
+    const chargesRes = await fetchDeepRevenueRawDataset({
+      property,
+      dataset: "chargesdb",
+      authHeader,
+      stopStartDate: safeStart ? addDaysYmd(safeStart, -180) : undefined,
+      maxPages: 35,
+      batchSize: 3,
+      forceRefresh,
+    });
 
     const rows = buildRevenueAnalysisRows({
       reservations: resRes.rows,
@@ -810,6 +953,25 @@ export async function fetchPropertyDataset(options: {
     maxPages = 12,
     forceRefresh = false,
   } = options;
+
+  // Use synced Laravel + MySQL backend when configured for instant, 100% exact Revenue Analysis
+  if (dataset === "revenue_analysis" && isSyncBackendConfigured()) {
+    const synced = await fetchRevenueAnalysisFromSyncBackend({
+      property,
+      startDate,
+      endDate,
+    });
+    if (synced) {
+      return {
+        rows: synced.rows,
+        pagesFetched: synced.pagesFetched,
+        totalRawRows: synced.totalRawRows,
+        truncated: synced.truncated,
+        fetchedAt: synced.fetchedAt,
+      };
+    }
+  }
+
   const password = decryptSecret(property.passwordEncrypted);
   if (!property.username || !password) {
     throw new Error(`Missing credentials for property "${property.name}"`);
@@ -1049,6 +1211,153 @@ export async function scanPropertyRoomTypes(
         defaultHidden: defHidden,
       };
     });
+}
+
+export interface RevenuePageChunkResult {
+  meta: "reservationdetaileddb" | "chargesdb";
+  startPage: number;
+  pagesFetched: number;
+  reachedEnd: boolean;
+  rows: NormalizedRow[];
+  oldestCreatedDay: string;
+  newestCreatedDay: string;
+  minId: number;
+  maxId: number;
+  rawRowCount: number;
+  fetchedAt: string;
+}
+
+/**
+ * Fetches 1–3 pages of reservationdetaileddb or chargesdb in compact form
+ * for progressive browser-side IndexedDB sync (avoids serverless timeouts and hard page caps).
+ */
+export async function fetchRawRevenuePages(options: {
+  property: PropertyConfig;
+  meta: "reservationdetaileddb" | "chargesdb";
+  startPage: number;
+  pageCount?: number;
+  forceRefresh?: boolean;
+}): Promise<RevenuePageChunkResult> {
+  const { property, meta, forceRefresh = false } = options;
+  const startPage = Math.max(0, Math.floor(options.startPage));
+  const pageCount = Math.max(1, Math.min(3, Math.floor(options.pageCount ?? 2)));
+  const password = decryptSecret(property.passwordEncrypted);
+  if (!property.username || !password) {
+    throw new Error(`Missing credentials for property "${property.name}"`);
+  }
+  const authHeader = buildAuthHeader(property.username, password);
+
+  const pageNums = Array.from({ length: pageCount }, (_, i) => startPage + i);
+  const rawPages = await Promise.all(
+    pageNums.map((pg) =>
+      fetchSinglePage(
+        property.baseUrl,
+        property.pid,
+        meta,
+        pg,
+        authHeader,
+        forceRefresh
+      )
+    )
+  );
+
+  let pagesFetched = 0;
+  let reachedEnd = false;
+  let rawRowCount = 0;
+  const rawCombined: Record<string, unknown>[] = [];
+
+  for (const pageRows of rawPages) {
+    pagesFetched += 1;
+    rawRowCount += pageRows.length;
+    if (pageRows.length === 0) {
+      reachedEnd = true;
+      break;
+    }
+    rawCombined.push(...pageRows);
+    if (pageRows.length < PAGE_SIZE) {
+      reachedEnd = true;
+      break;
+    }
+  }
+
+  const normalized = normalizeDatasetRows(meta, rawCombined);
+  let oldestCreatedDay = "";
+  let newestCreatedDay = "";
+  let minId = Infinity;
+  let maxId = 0;
+
+  for (const r of normalized) {
+    const id = Number(r.id) || 0;
+    if (id > 0) {
+      if (id < minId) minId = id;
+      if (id > maxId) maxId = id;
+    }
+    const cd = extractYmd(String(r.created_day ?? ""));
+    if (cd) {
+      if (!oldestCreatedDay || cd < oldestCreatedDay) oldestCreatedDay = cd;
+      if (!newestCreatedDay || cd > newestCreatedDay) newestCreatedDay = cd;
+    }
+  }
+
+  let compactRows: NormalizedRow[];
+  if (meta === "reservationdetaileddb") {
+    const seen = new Set<number>();
+    compactRows = [];
+    for (const r of normalized) {
+      const id = Number(r.id) || 0;
+      if (id > 0) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+      }
+      compactRows.push({
+        id,
+        state: Number(r.state ?? 0),
+        state_label: String(r.state_label ?? ""),
+        roomtype: String(r.roomtype ?? ""),
+        roomno: String(r.roomno ?? ""),
+        cindate: String(r.cindate ?? ""),
+        coutdate: String(r.coutdate ?? ""),
+        avg_rate: Number(r.avg_rate ?? 0),
+        created_day: String(r.created_day ?? ""),
+      });
+    }
+  } else {
+    const seen = new Set<string>();
+    compactRows = [];
+    for (const c of normalized) {
+      const tc = String(c.typeofcharge ?? "");
+      if (!tc.toLowerCase().includes("roomrate")) continue;
+      const k = `${c.id}|${tc}|${c.tax_id ?? ""}|${c.folioitem_id}|${c.amount}|${c.tax}|${c.product}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      compactRows.push({
+        id: Number(c.id ?? 0),
+        reservation_id: Number(c.reservation_id ?? 0),
+        folioitem_id: Number(c.folioitem_id ?? 0),
+        tax_id: c.tax_id ?? "",
+        typeofcharge: tc,
+        chargedate: String(c.chargedate ?? ""),
+        created_day: String(c.created_day ?? ""),
+        amount: Number(c.amount ?? 0),
+        tax: Number(c.tax ?? 0),
+        product: String(c.product ?? ""),
+      });
+    }
+  }
+
+  return {
+    meta,
+    startPage,
+    pagesFetched,
+    reachedEnd,
+    rows: compactRows,
+    oldestCreatedDay,
+    newestCreatedDay,
+    minId: Number.isFinite(minId) ? minId : 0,
+    maxId,
+    rawRowCount,
+    fetchedAt: new Date().toISOString(),
+  };
 }
 
 export async function testInnGeniusConnection(params: {

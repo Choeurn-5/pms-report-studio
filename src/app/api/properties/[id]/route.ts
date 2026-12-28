@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAdminAuthorized } from "@/lib/admin-auth";
 import { readStore, writeStore } from "@/lib/storage";
+import { deletePropertyFromSyncBackend } from "@/lib/sync-client";
 
 export async function DELETE(
   req: NextRequest,
@@ -14,6 +15,7 @@ export async function DELETE(
   const { store } = await readStore();
   const filtered = store.properties.filter((p) => p.id !== id);
   const health = await writeStore({ ...store, properties: filtered });
+  void deletePropertyFromSyncBackend(id);
 
   return NextResponse.json({ ok: true, health });
 }

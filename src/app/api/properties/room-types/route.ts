@@ -3,6 +3,7 @@ import { isAdminAuthorized } from "@/lib/admin-auth";
 import { unsealJson } from "@/lib/crypto";
 import { scanPropertyRoomTypes } from "@/lib/inngenius";
 import { readStore, toPublicProperty, writeStore } from "@/lib/storage";
+import { pushHiddenRoomTypesToSyncBackend } from "@/lib/sync-client";
 import type { PropertyConfig } from "@/types/pms";
 
 export async function POST(req: NextRequest) {
@@ -47,6 +48,7 @@ export async function POST(req: NextRequest) {
         nextProps[idx] = updatedProp;
         await writeStore({ ...store, properties: nextProps });
       }
+      await pushHiddenRoomTypesToSyncBackend(updatedProp.id, cleaned);
       return NextResponse.json({
         ok: true,
         property: toPublicProperty(updatedProp),

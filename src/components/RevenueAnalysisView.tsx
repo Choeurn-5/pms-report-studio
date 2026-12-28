@@ -1,7 +1,18 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { EyeOff, Loader2, SlidersHorizontal, X } from "lucide-react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Database,
+  EyeOff,
+  Loader2,
+  RefreshCw,
+  SlidersHorizontal,
+  Square,
+  X,
+} from "lucide-react";
+import type { RevenueSyncProgress } from "@/lib/revenue-sync";
 import type { NormalizedRow } from "@/types/pms";
 
 interface ScannedRoomType {
@@ -168,6 +179,12 @@ export function RevenueAnalysisView({
   propertyName,
   currency,
   isAdmin = false,
+  truncated = false,
+  pagesFetched,
+  syncProgress,
+  onSyncOlder,
+  onFullResync,
+  onStopSync,
   onRoomTypesSaved,
 }: {
   rows: NormalizedRow[];
@@ -176,7 +193,13 @@ export function RevenueAnalysisView({
   propertyName: string;
   currency: string;
   isAdmin?: boolean;
-  onRoomTypesSaved?: () => void;
+  truncated?: boolean;
+  pagesFetched?: number;
+  syncProgress?: RevenueSyncProgress | null;
+  onSyncOlder?: () => void;
+  onFullResync?: () => void;
+  onStopSync?: () => void;
+  onRoomTypesSaved?: (nextHiddenRoomTypes?: string[]) => void;
 }) {
   const data = useMemo(() => parseRevenueAnalysisRows(rows), [rows]);
   const [roomPickerOpen, setRoomPickerOpen] = useState(false);
@@ -235,7 +258,7 @@ export function RevenueAnalysisView({
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Failed to save room types");
       setRoomPickerOpen(false);
-      onRoomTypesSaved?.();
+      onRoomTypesSaved?.(hiddenDraft);
     } catch (err) {
       setPickerErr(err instanceof Error ? err.message : "Save failed");
     } finally {
@@ -245,7 +268,93 @@ export function RevenueAnalysisView({
 
   return (
     <div className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] overflow-hidden shadow-xs p-4 sm:p-7 space-y-6">
+      {/* Live Incremental Sync Status Bar (works for all properties & all dates via browser IndexedDB) */}
+      {syncProgress && (
+        <div
+          className={`no-print rounded-lg border px-3.5 py-2 text-xs flex flex-wrap items-center justify-between gap-2 ${
+            syncProgress.error
+              ? "border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200"
+              : syncProgress.syncing
+              ? "border-[var(--accent)]/35 bg-[var(--accent)]/5 text-[var(--text-primary)]"
+              : "border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)]"
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            {syncProgress.syncing ? (
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent)]" />
+            ) : syncProgress.error ? (
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+            ) : (
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            )}
+            <span className="truncate">
+              <strong className="text-[var(--text-primary)]">{syncProgress.message}</strong>
+              {syncProgress.resCount > 0 || syncProgress.chgCount > 0 ? (
+                <span className="text-[var(--text-muted)] font-mono ml-1.5">
+                  ({syncProgress.resCount.toLocaleString()} bookings ·{" "}
+                  {syncProgress.chgCount.toLocaleString()} room-rate lines)
+                </span>
+              ) : null}
+              {syncProgress.error ? (
+                <span className="ml-1.5 text-amber-700 dark:text-amber-300">
+                  ({syncProgress.error})
+                </span>
+              ) : null}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {syncProgress.syncing && onStopSync && (
+              <button
+                type="button"
+                onClick={onStopSync}
+                className="h-6 px-2 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-[11px] font-medium text-[var(--text-primary)] inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Square className="h-2.5 w-2.5" />
+                <span>Stop</span>
+              </button>
+            )}
+            {!syncProgress.syncing &&
+              (!syncProgress.resReachedEnd || !syncProgress.chgReachedEnd) &&
+              onSyncOlder && (
+                <button
+                  type="button"
+                  onClick={onSyncOlder}
+                  title="Continue loading older PMS history into local browser cache"
+                  className="h-6 px-2 rounded border border-[var(--accent)]/40 bg-[var(--accent)]/10 hover:bg-[var(--accent)]/20 text-[11px] font-semibold text-[var(--accent)] inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Database className="h-3 w-3" />
+                  <span>Sync Older History</span>
+                </button>
+              )}
+            {!syncProgress.syncing && onFullResync && (
+              <button
+                type="button"
+                onClick={onFullResync}
+                title="Re-scan reservations and charges from PMS (picks up edits/cancellations on older bookings)"
+                className="h-6 px-2 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-[11px] font-medium text-[var(--text-primary)] inline-flex items-center gap-1 cursor-pointer"
+              >
+                <RefreshCw className="h-3 w-3" />
+                <span>Full Re-sync</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Header matching InnGenius Revenue Analysis PDF */}
+      {!syncProgress && truncated && (
+        <div className="no-print rounded-lg border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2">
+          <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+          <div>
+            <strong>Partial PMS history loaded</strong>
+            {typeof pagesFetched === "number" ? ` (${pagesFetched} pages fetched)` : ""}.
+            InnGenius&apos;s API has no date filter and returns newest records first, so older bookings and{" "}
+            <code className="font-mono">roomRates</code> charges for this date range fell beyond the live page cap.
+            Totals may be lower than InnGenius for past months on high-volume hotels.
+          </div>
+        </div>
+      )}
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
         <div className="space-y-1">
           <h2 className="text-base sm:text-lg font-bold tracking-tight text-[var(--text-primary)]">

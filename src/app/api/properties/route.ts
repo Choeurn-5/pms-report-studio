@@ -6,6 +6,10 @@ import {
 } from "@/lib/client-access";
 import { encryptSecret, unsealJson } from "@/lib/crypto";
 import { readStore, toPublicProperty, writeStore } from "@/lib/storage";
+import {
+  isSyncBackendConfigured,
+  pushPropertyToSyncBackend,
+} from "@/lib/sync-client";
 import type { DatasetKey, PropertyConfig } from "@/types/pms";
 
 const ALL_DATASETS: DatasetKey[] = [
@@ -54,6 +58,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       properties: [toPublicProperty(matched)],
       health,
+      syncBackend: isSyncBackendConfigured(),
       scoped: true,
     });
   }
@@ -71,6 +76,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       properties: matched ? [toPublicProperty(matched)] : [],
       health,
+      syncBackend: isSyncBackendConfigured(),
       scoped: true,
     });
   }
@@ -90,6 +96,7 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     properties: list.map((p) => toPublicProperty(p)),
     health,
+    syncBackend: isSyncBackendConfigured(),
   });
 }
 
@@ -228,6 +235,9 @@ export async function POST(req: NextRequest) {
     ...store,
     properties: nextProperties,
   });
+
+  // Non-blocking push into optional Laravel + MySQL sync backend
+  void pushPropertyToSyncBackend(nextProp);
 
   return NextResponse.json({
     property: toPublicProperty(nextProp, {
