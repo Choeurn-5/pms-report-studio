@@ -151,16 +151,10 @@ const FACET_FIELDS: Record<DatasetKey, string[]> = {
   combined_shifts: ["shiftname", "staff_user", "active", "started_day"],
   combined_daily: ["date"],
   pos_checks: [
-    "product_all_types",
-    "account_group_1",
-    "account_group_2",
     "employee",
     "pos_point_name",
     "category_name",
     "settlement_method",
-    "bill_type",
-    "room_no",
-    "check_date",
     "product_name",
   ],
   night_audit: [
@@ -714,27 +708,32 @@ export function ReportWorkspace({
   );
 
   const facetOptions = useMemo(() => {
-    const baseKeys = quickFilterFields ?? FACET_FIELDS[dataset] ?? [];
+    const isPosChecks = dataset === "pos_checks";
+    const baseKeys = isPosChecks
+      ? FACET_FIELDS.pos_checks
+      : (quickFilterFields ?? FACET_FIELDS[dataset] ?? []);
     const candidateKeys: string[] = [...baseKeys];
     const seenKeys = new Set(baseKeys);
 
     // Append extra groupable/categorical columns so clicking Filter reveals rich options
-    for (const f of datasetDef.fields) {
-      if (candidateKeys.length >= 12) break;
-      if (seenKeys.has(f.key)) continue;
-      if (
-        f.key.endsWith("_json") ||
-        f.key === "usernote" ||
-        f.key === "toppings" ||
-        f.key === "entry_uid" ||
-        f.type === "currency" ||
-        f.type === "datetime"
-      ) {
-        continue;
-      }
-      if (f.groupable || f.type === "badge" || f.type === "boolean") {
-        seenKeys.add(f.key);
-        candidateKeys.push(f.key);
+    if (!isPosChecks) {
+      for (const f of datasetDef.fields) {
+        if (candidateKeys.length >= 12) break;
+        if (seenKeys.has(f.key)) continue;
+        if (
+          f.key.endsWith("_json") ||
+          f.key === "usernote" ||
+          f.key === "toppings" ||
+          f.key === "entry_uid" ||
+          f.type === "currency" ||
+          f.type === "datetime"
+        ) {
+          continue;
+        }
+        if (f.groupable || f.type === "badge" || f.type === "boolean") {
+          seenKeys.add(f.key);
+          candidateKeys.push(f.key);
+        }
       }
     }
 
@@ -1544,42 +1543,45 @@ export function ReportWorkspace({
                   {dateRangeLabel}
                 </span>
 
-                <button
-                  type="button"
-                  aria-expanded={filtersPanelOpen}
-                  onClick={() => setFiltersPanelOpen((v) => !v)}
-                  className={`flex-1 sm:flex-none justify-center h-9 sm:h-8 px-3 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
-                    filtersPanelOpen ||
-                    activeFacetEntries.length > 0 ||
-                    quickRules.length > 0 ||
-                    searchQuery.trim().length > 0
-                      ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
-                      : "border-[var(--border-strong)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-elevated)] text-[var(--text-primary)]"
-                  }`}
-                >
-                  <Filter className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>{filtersPanelOpen ? "Hide Filter" : "Filter"}</span>
-                  {(activeFacetEntries.length +
-                    quickRules.length +
-                    (searchQuery.trim() ? 1 : 0)) > 0 && (
-                    <span className="rounded-full bg-[var(--accent)] text-[var(--accent-fg)] px-1.5 py-0.2 text-[10px] font-bold">
-                      {activeFacetEntries.length +
-                        quickRules.length +
-                        (searchQuery.trim() ? 1 : 0)}
-                    </span>
-                  )}
-                  <ChevronDown
-                    className={`h-3.5 w-3.5 shrink-0 transition-transform ${
-                      filtersPanelOpen ? "rotate-180" : ""
+                {dataset !== "pos_checks" && (
+                  <button
+                    type="button"
+                    aria-expanded={filtersPanelOpen}
+                    onClick={() => setFiltersPanelOpen((v) => !v)}
+                    className={`flex-1 sm:flex-none justify-center h-9 sm:h-8 px-3 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+                      filtersPanelOpen ||
+                      activeFacetEntries.length > 0 ||
+                      quickRules.length > 0 ||
+                      searchQuery.trim().length > 0
+                        ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
+                        : "border-[var(--border-strong)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-elevated)] text-[var(--text-primary)]"
                     }`}
-                    aria-hidden="true"
-                  />
-                </button>
+                  >
+                    <Filter className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>{filtersPanelOpen ? "Hide Filter" : "Filter"}</span>
+                    {(activeFacetEntries.length +
+                      quickRules.length +
+                      (searchQuery.trim() ? 1 : 0)) > 0 && (
+                      <span className="rounded-full bg-[var(--accent)] text-[var(--accent-fg)] px-1.5 py-0.2 text-[10px] font-bold">
+                        {activeFacetEntries.length +
+                          quickRules.length +
+                          (searchQuery.trim() ? 1 : 0)}
+                      </span>
+                    )}
+                    <ChevronDown
+                      className={`h-3.5 w-3.5 shrink-0 transition-transform ${
+                        filtersPanelOpen ? "rotate-180" : ""
+                      }`}
+                      aria-hidden="true"
+                    />
+                  </button>
+                )}
               </div>
             </div>
 
             {/* Active Filter Chips when Filter Panel is Collapsed */}
-            {!filtersPanelOpen &&
+            {dataset !== "pos_checks" &&
+              !filtersPanelOpen &&
               (activeFacetEntries.length > 0 ||
                 quickRules.length > 0 ||
                 searchQuery.trim().length > 0) && (
@@ -1651,8 +1653,8 @@ export function ReportWorkspace({
                 </div>
               )}
 
-            {/* Collapsible Rich Filter Drawer (Hidden by default for clean client review) */}
-            {filtersPanelOpen && (
+            {/* Filter Bar (always streamlined on POS Check Detail; collapsible on other reports) */}
+            {(filtersPanelOpen || dataset === "pos_checks") && (
               <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/75 p-3 sm:p-3.5 space-y-3">
                 {/* Row 1: Date Range + Fetch Depth + Reset */}
                 <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2.5">
@@ -1709,22 +1711,30 @@ export function ReportWorkspace({
                   </div>
                 </div>
 
-                {/* Row 2: Quick Search + Many Category Facet Dropdowns */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 gap-2 pt-2 border-t border-[var(--border-subtle)]">
-                  <div className="relative">
-                    <Search
-                      className="h-3.5 w-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2"
-                      aria-hidden="true"
-                    />
-                    <input
-                      type="search"
-                      aria-label="Search all fields"
-                      placeholder="Search folio, item, guest, room..."
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      className="h-9 sm:h-8 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] pl-8 pr-2.5 text-xs"
-                    />
-                  </div>
+                {/* Row 2: Quick Search + Category Facet Dropdowns */}
+                <div
+                  className={`grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-[var(--border-subtle)] ${
+                    dataset === "pos_checks"
+                      ? "lg:grid-cols-5"
+                      : "lg:grid-cols-4 xl:grid-cols-5"
+                  }`}
+                >
+                  {dataset !== "pos_checks" && (
+                    <div className="relative">
+                      <Search
+                        className="h-3.5 w-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2"
+                        aria-hidden="true"
+                      />
+                      <input
+                        type="search"
+                        aria-label="Search all fields"
+                        placeholder="Search folio, item, guest, room..."
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        className="h-9 sm:h-8 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] pl-8 pr-2.5 text-xs"
+                      />
+                    </div>
+                  )}
 
                   {facetOptions.map((facet) => (
                     <select
@@ -1750,6 +1760,7 @@ export function ReportWorkspace({
                 </div>
 
                 {/* Row 3: Custom Column / Amount Condition Builder */}
+                {dataset !== "pos_checks" && (
                 <div className="pt-2 border-t border-[var(--border-subtle)] space-y-2">
                   <div className="flex flex-col sm:flex-row sm:items-center gap-2 text-xs">
                     <span className="text-[11px] font-semibold text-[var(--text-secondary)] shrink-0">
@@ -1872,6 +1883,7 @@ export function ReportWorkspace({
                     </div>
                   )}
                 </div>
+                )}
               </div>
             )}
           </div>
