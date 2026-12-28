@@ -62,6 +62,7 @@ interface PropertyDraft {
   notes: string;
   portalSlug: string;
   productSheetUrl: string;
+  hiddenRoomTypes?: string[];
   textOverrides: Record<string, string>;
   hasPassword?: boolean;
   sealedToken?: string;
@@ -118,6 +119,16 @@ export function AdminConsole() {
   const [manualOverrideKey, setManualOverrideKey] = useState("");
   const [manualOverrideVal, setManualOverrideVal] = useState("");
   const [syncingSheet, setSyncingSheet] = useState(false);
+  const [scanningRoomTypes, setScanningRoomTypes] = useState(false);
+  const [scannedRoomTypes, setScannedRoomTypes] = useState<
+    {
+      roomType: string;
+      roomCount: number;
+      rooms: string[];
+      reservationCount: number;
+      hidden: boolean;
+    }[]
+  >([]);
   const [sheetSyncStatus, setSheetSyncStatus] = useState<{
     ok?: boolean;
     message?: string;
@@ -229,6 +240,7 @@ export function AdminConsole() {
     setManualOverrideKey("");
     setManualOverrideVal("");
     setSheetSyncStatus(null);
+    setScannedRoomTypes([]);
     setTestResult(null);
     setDraftHiddenTemplateIds([]);
     setModalOpen(true);
@@ -251,6 +263,7 @@ export function AdminConsole() {
       notes: p.notes || "",
       portalSlug: p.portalSlug || "",
       productSheetUrl: p.productSheetUrl || "",
+      hiddenRoomTypes: p.hiddenRoomTypes,
       textOverrides: p.textOverrides || {},
       hasPassword: p.hasPassword,
       sealedToken: p.sealedToken,
@@ -264,8 +277,55 @@ export function AdminConsole() {
     setManualOverrideKey("");
     setManualOverrideVal("");
     setSheetSyncStatus(null);
+    setScannedRoomTypes([]);
     setTestResult(null);
     setModalOpen(true);
+  };
+
+  const handleScanRoomTypes = async () => {
+    if (!draft.id && !draft.sealedToken) {
+      setTestResult({
+        ok: false,
+        message: "Save this property first before scanning its InnGenius room types.",
+      });
+      return;
+    }
+    setScanningRoomTypes(true);
+    setTestResult(null);
+    try {
+      const res = await fetch("/api/properties/room-types", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({
+          propertyId: draft.id,
+          sealedToken: draft.sealedToken,
+          action: "scan",
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to scan room types");
+      const list = (data.roomTypes ?? []) as {
+        roomType: string;
+        roomCount: number;
+        rooms: string[];
+        reservationCount: number;
+        hidden: boolean;
+      }[];
+      setScannedRoomTypes(list);
+      if (draft.hiddenRoomTypes === undefined) {
+        setDraft((prev) => ({
+          ...prev,
+          hiddenRoomTypes: list.filter((r) => r.hidden).map((r) => r.roomType),
+        }));
+      }
+    } catch (err) {
+      setTestResult({
+        ok: false,
+        message: err instanceof Error ? err.message : "Room type scan failed",
+      });
+    } finally {
+      setScanningRoomTypes(false);
+    }
   };
 
   const handleSyncPropertySheet = async () => {
@@ -1516,6 +1576,87 @@ export function AdminConsole() {
               />
               <span>Property Active</span>
             </label>
+
+            {/* Hidden Room Types (InnGenius "Hide from room reports (other rentals)") */}
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60 p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="font-semibold text-[var(--text-primary)]">
+                    Hidden Room Types ({draft.hiddenRoomTypes?.length ?? "Auto"})
+                  </div>
+                  <p className="text-[11px] text-[var(--text-secondary)]">
+                    Check non-rental types like <em>Desk Folio</em>,{" "}
+                    <em>Family Connecting room</em>, or <em>Meeting Room</em> matching
+                    InnGenius&apos;s <em>Hide from room reports</em> setting.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={scanningRoomTypes}
+                  onClick={handleScanRoomTypes}
+                  className="h-8 px-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  {scanningRoomTypes ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  )}
+                  Scan Room Types
+                </button>
+              </div>
+
+              {scannedRoomTypes.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-48 overflow-y-auto pr-1">
+                  {scannedRoomTypes.map((rt) => {
+                    const currentHidden = draft.hiddenRoomTypes ?? [];
+                    const isHidden = currentHidden.some(
+                      (h) => h.toLowerCase() === rt.roomType.toLowerCase()
+                    );
+                    return (
+                      <label
+                        key={rt.roomType}
+                        className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 cursor-pointer ${
+                          isHidden
+                            ? "border-amber-500/35 bg-amber-500/5 text-[var(--text-muted)]"
+                            : "border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                        }`}
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={isHidden}
+                            onChange={(e) => {
+                              setDraft((prev) => {
+                                const list = prev.hiddenRoomTypes ?? [];
+                                return {
+                                  ...prev,
+                                  hiddenRoomTypes: e.target.checked
+                                    ? Array.from(new Set([...list, rt.roomType]))
+                                    : list.filter(
+                                        (x) =>
+                                          x.toLowerCase() !==
+                                          rt.roomType.toLowerCase()
+                                      ),
+                                };
+                              });
+                            }}
+                          />
+                          <span className="truncate font-medium">
+                            {rt.roomType}{" "}
+                            <span className="text-[10px] text-[var(--text-muted)]">
+                              ({rt.roomCount})
+                            </span>
+                          </span>
+                        </span>
+                        <span className="text-[10px] font-semibold shrink-0">
+                          {isHidden ? "Hidden" : "Shown"}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
 
             {/* Google Sheet Multi-Type Product Account Mapping */}
             <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60 p-3 space-y-2.5">

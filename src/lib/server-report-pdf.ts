@@ -545,6 +545,129 @@ export function buildServerReportPackage(input: {
     });
 
     pdfBuffer = Buffer.from(doc.output("arraybuffer"));
+  } else if (template.dataset === "revenue_analysis") {
+    const rtRows = rows.filter((r) => r.section === "Room Type Analysis");
+    const dayRows = rows.filter((r) => r.section === "Daily Analysis");
+    const first = rows[0] ?? {};
+    const periodStart = String(first.period_start ?? input.startDate);
+    const periodEnd = String(first.period_end ?? input.endDate);
+    const nights = Math.max(1, Number(first.nights ?? (dayRows.length || 1)));
+
+    const rtTotalRoom = rtRows.reduce((s, r) => s + Number(r.total_room ?? 0), 0);
+    const rtRented = rtRows.reduce((s, r) => s + Number(r.rented ?? 0), 0);
+    const rtAvail = rtTotalRoom - rtRented;
+    const rtRev = Number(rtRows.reduce((s, r) => s + Number(r.revenue ?? 0), 0).toFixed(2));
+    const rtAdr = rtRented > 0 ? rtRev / rtRented : 0;
+    const rtOcp = rtTotalRoom > 0 ? (rtRented / rtTotalRoom) * 100 : 0;
+    const rtRevPar = rtTotalRoom > 0 ? rtRev / rtTotalRoom : 0;
+
+    metrics.push(
+      { label: "Total Room Nights", value: String(rtTotalRoom) },
+      { label: "Rented / Available", value: `${rtRented} / ${rtAvail}` },
+      { label: "Occupancy", value: `${rtOcp.toFixed(1)}%` },
+      { label: "Room Revenue", value: `${sym}${fmtMoney(rtRev)}` },
+      { label: "ADR / RevPAR", value: `${sym}${fmtMoney(rtAdr)} / ${sym}${fmtMoney(rtRevPar)}` }
+    );
+
+    const doc = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4" });
+    const pageW = 595.28;
+    const margin = 28;
+    doc.setFillColor(14, 165, 233);
+    doc.rect(pageW - margin - 230, 22, 230, 20, "F");
+    doc.setTextColor(255);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(11);
+    doc.text("Revenue Analysis", pageW - margin - 10, 36, { align: "right" });
+
+    doc.setTextColor(15, 23, 42);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(12);
+    doc.text(`${property.name} (${currency})`, margin, 50);
+    doc.setFontSize(9);
+    doc.setTextColor(71, 85, 105);
+    doc.text(`Starting Date: ${fmtSlashDate(periodStart)}   Ending Date: ${fmtSlashDate(periodEnd)}   Nights: ${nights}`, margin, 68);
+
+    const lastDoc = doc as unknown as { lastAutoTable?: { finalY?: number } };
+    autoTable(doc, {
+      startY: 84,
+      margin: { left: margin, right: margin },
+      head: [[
+        "Room Type",
+        { content: "Total Room", styles: { halign: "center" } },
+        { content: "Rented", styles: { halign: "center" } },
+        { content: "Available", styles: { halign: "center" } },
+        { content: "Revenue", styles: { halign: "right" } },
+        { content: "ADR", styles: { halign: "right" } },
+        { content: "Ocp", styles: { halign: "right" } },
+        { content: "RevPar", styles: { halign: "right" } },
+      ]],
+      body: [
+        ...rtRows.map((r) => [
+          String(r.room_type ?? ""),
+          String(r.total_room ?? 0),
+          String(r.rented ?? 0),
+          String(r.available ?? 0),
+          fmtMoney(Number(r.revenue ?? 0)),
+          fmtMoney(Number(r.adr ?? 0)),
+          `${Number(r.ocp ?? 0).toFixed(1)}%`,
+          fmtMoney(Number(r.revpar ?? 0)),
+        ]),
+        ["Total", String(rtTotalRoom), String(rtRented), String(rtAvail), fmtMoney(rtRev), fmtMoney(rtAdr), `${rtOcp.toFixed(1)}%`, fmtMoney(rtRevPar)],
+      ],
+      theme: "plain",
+      styles: { fontSize: 8, cellPadding: 3, textColor: [15, 23, 42] },
+      headStyles: { fontStyle: "bold", lineWidth: { bottom: 0.8 }, lineColor: [51, 65, 85] },
+      columnStyles: {
+        1: { halign: "center" },
+        2: { halign: "center" },
+        3: { halign: "center" },
+        4: { halign: "right" },
+        5: { halign: "right" },
+        6: { halign: "right" },
+        7: { halign: "right" },
+      },
+    });
+
+    autoTable(doc, {
+      startY: (lastDoc.lastAutoTable?.finalY ?? 260) + 18,
+      margin: { left: margin, right: margin },
+      head: [[
+        "Date",
+        "Day",
+        { content: "Total Room", styles: { halign: "center" } },
+        { content: "Rented", styles: { halign: "center" } },
+        { content: "Available", styles: { halign: "center" } },
+        { content: "Revenue", styles: { halign: "right" } },
+        { content: "ADR", styles: { halign: "right" } },
+        { content: "Ocp", styles: { halign: "right" } },
+        { content: "RevPAR", styles: { halign: "right" } },
+      ]],
+      body: dayRows.map((d) => [
+        fmtSlashDate(String(d.date ?? "")),
+        String(d.day_name ?? ""),
+        String(d.total_room ?? 0),
+        String(d.rented ?? 0),
+        String(d.available ?? 0),
+        fmtMoney(Number(d.revenue ?? 0)),
+        fmtMoney(Number(d.adr ?? 0)),
+        `${Number(d.ocp ?? 0).toFixed(1)}%`,
+        fmtMoney(Number(d.revpar ?? 0)),
+      ]),
+      theme: "plain",
+      styles: { fontSize: 8, cellPadding: 3, textColor: [15, 23, 42] },
+      headStyles: { fontStyle: "bold", lineWidth: { bottom: 0.8 }, lineColor: [51, 65, 85] },
+      columnStyles: {
+        2: { halign: "center" },
+        3: { halign: "center" },
+        4: { halign: "center" },
+        5: { halign: "right" },
+        6: { halign: "right" },
+        7: { halign: "right" },
+        8: { halign: "right" },
+      },
+    });
+
+    pdfBuffer = Buffer.from(doc.output("arraybuffer"));
   } else {
     // Generic branded PDF for any future custom report template
     const def = DATASET_DEFINITIONS[template.dataset];

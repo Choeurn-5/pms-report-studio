@@ -33,6 +33,7 @@ import { NightAuditReportView } from "@/components/NightAuditReportView";
 import { PosCheckReportView } from "@/components/PosCheckReportView";
 import { ReportCharts } from "@/components/ReportCharts";
 import { ReportTable, type TableColumnSpec } from "@/components/ReportTable";
+import { RevenueAnalysisView } from "@/components/RevenueAnalysisView";
 import { SaveTemplateDialog } from "@/components/SaveTemplateDialog";
 import {
   decodeShareTemplate,
@@ -60,6 +61,8 @@ import {
   exportReportJson,
   exportReportPdf,
   exportReportXlsx,
+  exportRevenueAnalysisPdf,
+  exportRevenueAnalysisXlsx,
   type ExportPayload,
 } from "@/lib/exporters";
 import { applyCalculatedFields, applyFilterRules } from "@/lib/formula";
@@ -173,6 +176,7 @@ const FACET_FIELDS: Record<DatasetKey, string[]> = {
     "is_occupied",
     "roomtype",
   ],
+  revenue_analysis: ["section", "room_type", "day_name"],
   paymentsdb: [
     "paytype",
     "paymenttype",
@@ -899,6 +903,7 @@ export function ReportWorkspace({
       if (dataset === "pos_checks") exportPosChecksXlsx(payload);
       else if (dataset === "night_audit") exportNightAuditXlsx(payload);
       else if (dataset === "breakfast_breakdown") exportBreakfastXlsx(payload);
+      else if (dataset === "revenue_analysis") exportRevenueAnalysisXlsx(payload);
       else exportReportXlsx(payload);
     } else if (format === "csv") exportReportDelimited(payload, "csv");
     else if (format === "tsv") exportReportDelimited(payload, "tsv");
@@ -907,6 +912,7 @@ export function ReportWorkspace({
       if (dataset === "pos_checks") exportPosChecksPdf(payload);
       else if (dataset === "night_audit") exportNightAuditPdf(payload);
       else if (dataset === "breakfast_breakdown") exportBreakfastPdf(payload);
+      else if (dataset === "revenue_analysis") exportRevenueAnalysisPdf(payload);
       else exportReportPdf(payload);
     }
   };
@@ -2090,6 +2096,16 @@ export function ReportWorkspace({
             </div>
           ) : dataset === "breakfast_breakdown" && !groupBy ? (
             <BreakfastBreakdownView rows={filteredRows} />
+          ) : dataset === "revenue_analysis" && !groupBy ? (
+            <RevenueAnalysisView
+              rows={filteredRows}
+              propertyId={selectedProperty?.id}
+              sealedToken={selectedProperty?.sealedToken}
+              propertyName={selectedProperty?.name || ""}
+              currency={selectedProperty?.currency || "USD"}
+              isAdmin={mode === "studio"}
+              onRoomTypesSaved={() => void runQuery(true)}
+            />
           ) : dataset === "night_audit" && !groupBy ? (
             <NightAuditReportView
               rows={filteredRows}

@@ -8,8 +8,11 @@ import {
   buildCombinedShiftRows,
   buildNightAuditRows,
   buildPosCheckRows,
+  buildRevenueAnalysisRows,
   DATASET_DEFINITIONS,
   isCombinedDataset,
+  isDefaultHiddenRoomType,
+  isHiddenRoomType,
   normalizeDatasetRows,
 } from "@/lib/datasets";
 import { addDaysYmd, extractYmd } from "@/lib/dates";
@@ -651,6 +654,7 @@ async function fetchCombinedDataset(options: {
       payments: paymentsRes.rows,
       products: enrichedProducts,
       shifts: shiftsRes.rows,
+      hiddenRoomTypes: property.hiddenRoomTypes,
       startDate,
       endDate,
       timeZone: property.timezone || "Asia/Phnom_Penh",
@@ -700,6 +704,7 @@ async function fetchCombinedDataset(options: {
     const rows = buildBreakfastBreakdownRows({
       reservations: resRes.rows,
       charges: chargesRes.rows,
+      hiddenRoomTypes: property.hiddenRoomTypes,
       targetDate,
       timeZone: property.timezone || "Asia/Phnom_Penh",
     });
@@ -709,6 +714,45 @@ async function fetchCombinedDataset(options: {
       pagesFetched: resRes.pagesFetched + chargesRes.pagesFetched,
       totalRawRows: resRes.totalRawRows + chargesRes.totalRawRows,
       truncated: resRes.truncated,
+      fetchedAt: new Date().toISOString(),
+    };
+  }
+
+  if (dataset === "revenue_analysis") {
+    const safeStopDate = startDate ? addDaysYmd(startDate, -1) : undefined;
+    const [resRes, chargesRes] = await Promise.all([
+      fetchRawDataset({
+        property,
+        dataset: "reservationdetaileddb",
+        authHeader,
+        maxPages: Math.max(maxPages, 25),
+        forceRefresh,
+      }),
+      fetchRawDataset({
+        property,
+        dataset: "chargesdb",
+        authHeader,
+        stopDateField: "created_day",
+        stopStartDate: safeStopDate ? addDaysYmd(safeStopDate, -120) : undefined,
+        maxPages: Math.max(maxPages, 30),
+        forceRefresh,
+      }),
+    ]);
+
+    const rows = buildRevenueAnalysisRows({
+      reservations: resRes.rows,
+      charges: chargesRes.rows,
+      hiddenRoomTypes: property.hiddenRoomTypes,
+      startDate,
+      endDate,
+      timeZone: property.timezone || "Asia/Phnom_Penh",
+    });
+
+    return {
+      rows,
+      pagesFetched: resRes.pagesFetched + chargesRes.pagesFetched,
+      totalRawRows: resRes.totalRawRows + chargesRes.totalRawRows,
+      truncated: resRes.truncated || chargesRes.truncated,
       fetchedAt: new Date().toISOString(),
     };
   }
@@ -946,6 +990,65 @@ export async function scanPropertyGarbledText(
   }
 
   return Array.from(found.values());
+}
+
+export interface RoomTypeCandidate {
+  roomType: string;
+  roomCount: number;
+  rooms: string[];
+  reservationCount: number;
+  hidden: boolean;
+  defaultHidden: boolean;
+}
+
+export async function scanPropertyRoomTypes(
+  property: PropertyConfig
+): Promise<RoomTypeCandidate[]> {
+  const password = decryptSecret(property.passwordEncrypted);
+  if (!property.username || !password) {
+    throw new Error(`Missing credentials for property "${property.name}"`);
+  }
+  const authHeader = buildAuthHeader(property.username, password);
+  const resRes = await fetchRawDataset({
+    property,
+    dataset: "reservationdetaileddb",
+    authHeader,
+    maxPages: 15,
+    forceRefresh: false,
+  });
+
+  const byType = new Map<
+    string,
+    { rooms: Set<string>; resCount: number; sampleRoom: string }
+  >();
+  for (const r of resRes.rows) {
+    const rt = String(r.roomtype ?? "").trim();
+    if (!rt || /^unknown[-_\s]/i.test(rt)) continue;
+    const rm = String(r.roomno ?? "").trim();
+    const cur = byType.get(rt) ?? {
+      rooms: new Set<string>(),
+      resCount: 0,
+      sampleRoom: rm,
+    };
+    cur.resCount += 1;
+    if (rm && rm !== "-" && rm !== "—") cur.rooms.add(rm);
+    if (!cur.sampleRoom && rm) cur.sampleRoom = rm;
+    byType.set(rt, cur);
+  }
+
+  return Array.from(byType.entries())
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([roomType, info]) => {
+      const defHidden = isDefaultHiddenRoomType(roomType, info.sampleRoom);
+      return {
+        roomType,
+        roomCount: info.rooms.size,
+        rooms: Array.from(info.rooms).sort(),
+        reservationCount: info.resCount,
+        hidden: isHiddenRoomType(roomType, info.sampleRoom, property.hiddenRoomTypes),
+        defaultHidden: defHidden,
+      };
+    });
 }
 
 export async function testInnGeniusConnection(params: {

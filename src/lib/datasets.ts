@@ -61,6 +61,13 @@ export const COMBINED_DATASET_REQUIREMENTS: Record<CombinedDatasetKey, RawDatase
     "FullProductList",
     "shift_activations",
   ],
+  revenue_analysis: [
+    "reservationdetaileddb",
+    "chargesdb",
+    "paymentsdb",
+    "FullProductList",
+    "shift_activations",
+  ],
 };
 
 export function isCombinedDataset(key: DatasetKey): key is CombinedDatasetKey {
@@ -71,7 +78,8 @@ export function isCombinedDataset(key: DatasetKey): key is CombinedDatasetKey {
     key === "combined_daily" ||
     key === "pos_checks" ||
     key === "night_audit" ||
-    key === "breakfast_breakdown"
+    key === "breakfast_breakdown" ||
+    key === "revenue_analysis"
   );
 }
 
@@ -696,6 +704,34 @@ export const DATASET_DEFINITIONS: Record<DatasetKey, DatasetDefinition> = {
       { key: "usernote", label: "Reservation Notes", type: "string", defaultVisible: false, filterable: true },
     ],
   },
+
+  revenue_analysis: {
+    key: "revenue_analysis",
+    name: "Revenue Analysis",
+    shortName: "Revenue Analysis",
+    description:
+      "Room Type Analysis and Daily Analysis showing Total Room, Rented, Available (Total Room - Rented), Revenue, ADR, Occupancy %, and RevPAR.",
+    defaultDateField: "date",
+    dateFields: [{ key: "date", label: "Stay Date" }],
+    fields: [
+      { key: "section", label: "Section", type: "badge", defaultVisible: true, filterable: true, groupable: true },
+      { key: "room_type", label: "Room Type", type: "badge", defaultVisible: true, filterable: true, groupable: true },
+      { key: "date", label: "Date", type: "date", defaultVisible: true, filterable: true },
+      { key: "day_name", label: "Day", type: "string", defaultVisible: true, filterable: true, groupable: true },
+      { key: "total_room", label: "Total Room", type: "number", defaultVisible: true, aggregatable: true },
+      { key: "rented", label: "Rented", type: "number", defaultVisible: true, aggregatable: true },
+      { key: "available", label: "Available", type: "number", defaultVisible: true, aggregatable: true },
+      { key: "revenue", label: "Revenue", type: "currency", defaultVisible: true, aggregatable: true },
+      { key: "adr", label: "ADR", type: "currency", defaultVisible: true, aggregatable: true },
+      { key: "ocp", label: "Ocp %", type: "number", defaultVisible: true, aggregatable: true },
+      { key: "revpar", label: "RevPAR", type: "currency", defaultVisible: true, aggregatable: true },
+      { key: "rooms_count", label: "Physical Rooms", type: "number", defaultVisible: false },
+      { key: "nights", label: "Nights", type: "number", defaultVisible: false },
+      { key: "period_start", label: "Starting Date", type: "date", defaultVisible: false },
+      { key: "period_end", label: "Ending Date", type: "date", defaultVisible: false },
+      { key: "physical_rooms", label: "Total Hotel Rooms", type: "number", defaultVisible: false },
+    ],
+  },
 };
 
 export const DATASET_LIST: DatasetDefinition[] = Object.values(DATASET_DEFINITIONS);
@@ -863,6 +899,7 @@ export function inferFieldSourceGroup(dataset: DatasetKey, key: string): string 
   if (dataset === "pos_checks") return "POS Checks";
   if (dataset === "night_audit") return "Night Audit";
   if (dataset === "breakfast_breakdown") return "Breakfast";
+  if (dataset === "revenue_analysis") return "Revenue Analysis";
 
   if (dataset === "combined_daily") {
     if (
@@ -2715,6 +2752,7 @@ export function buildNightAuditRows(input: {
   payments: NormalizedRow[];
   products: NormalizedRow[];
   shifts: NormalizedRow[];
+  hiddenRoomTypes?: string[];
   startDate?: string;
   endDate?: string;
   timeZone?: string;
@@ -2766,10 +2804,13 @@ export function buildNightAuditRows(input: {
     if (nm && !prodByName.has(nm)) prodByName.set(nm, pr);
   }
 
-  // Detect distinct physical rooms across reservations
+  // Detect distinct physical rooms across reservations (excluding hidden room types like Desk Folio / Connecting)
   const roomSet = new Set<string>();
   for (const r of uniqueRes) {
+    const rt = String(r.roomtype ?? "").trim();
     const rm = String(r.roomno ?? "").trim();
+    if (isHiddenRoomType(rt, rm, input.hiddenRoomTypes)) continue;
+    if (/^\d+\s*-\s*\d+$/.test(rm)) continue;
     if (rm && rm !== "-" && rm !== "—") {
       roomSet.add(rm);
     }
@@ -2798,11 +2839,14 @@ export function buildNightAuditRows(input: {
   let estRoomRevInHouse = 0;
 
   for (const r of uniqueRes) {
+    const rt = String(r.roomtype ?? "").trim();
+    const rm = String(r.roomno ?? "").trim();
+    if (isHiddenRoomType(rt, rm, input.hiddenRoomTypes)) continue;
+
     const cin = extractYmd(r.cindate) || "";
     const cout = extractYmd(r.coutdate) || "";
     const created = extractYmd(r.created_day) || "";
     const st = Number(r.state ?? 0);
-    const rm = String(r.roomno ?? "").trim();
 
     if (st === 3) {
       if (overlapsPeriod(cin, cout)) {
@@ -3290,6 +3334,7 @@ export function buildNightAuditRows(input: {
 export function buildBreakfastBreakdownRows(input: {
   reservations: NormalizedRow[];
   charges: NormalizedRow[];
+  hiddenRoomTypes?: string[];
   targetDate?: string;
   timeZone?: string;
 }): NormalizedRow[] {
@@ -3323,8 +3368,10 @@ export function buildBreakfastBreakdownRows(input: {
   const activeByRoom = new Map<string, NormalizedRow>();
 
   for (const r of uniqueRes) {
+    const rt = String(r.roomtype ?? "").trim();
     const rm = String(r.roomno ?? "").trim();
     if (!rm || rm === "-" || rm === "—") continue;
+    if (isHiddenRoomType(rt, rm, input.hiddenRoomTypes)) continue;
     const st = Number(r.state ?? 0);
     const cin = extractYmd(r.cindate) || "";
     const cout = extractYmd(r.coutdate) || "";
@@ -3410,6 +3457,359 @@ export function buildBreakfastBreakdownRows(input: {
 
     return out;
   });
+}
+
+const REV_SHORT_WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+function getYmdWeekdayShort(ymd: string): string {
+  const m = ymd.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return "";
+  const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return REV_SHORT_WEEKDAYS[dt.getUTCDay()] ?? "";
+}
+
+/**
+ * Default room types that InnGenius typically marks "Hide from room reports (other rentals)":
+ * Desk Folio, Connecting Room aliases, Meeting/Conference, Virtual, Day Use, and unknown entries.
+ */
+export function isDefaultHiddenRoomType(roomType: string, roomNo = ""): boolean {
+  const rt = roomType.trim();
+  const rm = roomNo.trim();
+  if (!rt || /^unknown[-_\s]/i.test(rt)) return true;
+  if (
+    /desk\s*folio|virtual|house\s*use|paymaster|connecting\s*room|meeting\s*room|conference|banquet\s*hall|day\s*use/i.test(
+      rt
+    )
+  ) {
+    return true;
+  }
+  if (/^df\d*$/i.test(rm) || /^desk\s*folio/i.test(rm)) return true;
+  return false;
+}
+
+/**
+ * Checks whether a room type / room belongs to "Hide from room reports (other rentals)".
+ * If explicit per-property hiddenRoomTypes is configured, uses that list; otherwise falls back cleanly.
+ */
+export function isHiddenRoomType(
+  roomType: string,
+  roomNo = "",
+  hiddenRoomTypes?: string[]
+): boolean {
+  const rt = roomType.trim();
+  const rm = roomNo.trim();
+  if (/^unknown[-_\s]/i.test(rt)) return true;
+  if (hiddenRoomTypes !== undefined) {
+    const hiddenSet = new Set(
+      hiddenRoomTypes.map((s) => s.trim().toLowerCase()).filter(Boolean)
+    );
+    if (hiddenSet.has(rt.toLowerCase())) return true;
+    if (/^df\d*$/i.test(rm) && hiddenSet.has("desk folio")) return true;
+    return false;
+  }
+  return isDefaultHiddenRoomType(rt, rm);
+}
+
+/**
+ * Builds Room Type Analysis and Daily Analysis rows for the Revenue Analysis template:
+ * - "Total Room" (formerly "Available" capacity)
+ * - "Rented"
+ * - "Available" (= Total Room - Rented, placed between Rented and Revenue)
+ * - "Revenue", "ADR", "Ocp", "RevPar"
+ */
+function isInactiveResState(r: NormalizedRow): boolean {
+  const st = Number(r.state ?? 0);
+  if (st === 3 || st === 4 || st === 5 || st < 0 || st > 2) return true;
+  const label = String(r.state_label ?? "").toLowerCase();
+  return /cancel|no[-\s]?show|block|ooo/.test(label);
+}
+
+export function buildRevenueAnalysisRows(input: {
+  reservations: NormalizedRow[];
+  charges: NormalizedRow[];
+  hiddenRoomTypes?: string[];
+  startDate?: string;
+  endDate?: string;
+  timeZone?: string;
+}): NormalizedRow[] {
+  const tz = input.timeZone || "Asia/Phnom_Penh";
+  const today = getTodayYmd(tz);
+  const rawStart = input.startDate || input.endDate || today;
+  const rawEnd = input.endDate || rawStart;
+  const periodStart = rawStart <= rawEnd ? rawStart : rawEnd;
+  const periodEnd = rawStart <= rawEnd ? rawEnd : rawStart;
+
+  // Build inclusive list of dates [periodStart .. periodEnd]
+  const dayList: string[] = [];
+  let cursor = periodStart;
+  while (cursor <= periodEnd && dayList.length < 400) {
+    dayList.push(cursor);
+    cursor = addDaysYmd(cursor, 1);
+  }
+  if (dayList.length === 0) dayList.push(today);
+  const periodNights = dayList.length;
+
+  // Deduplicate reservations & charges
+  const seenRes = new Set<number>();
+  const uniqueRes: NormalizedRow[] = [];
+  for (const r of input.reservations) {
+    const id = Number(r.id) || 0;
+    if (id > 0) {
+      if (seenRes.has(id)) continue;
+      seenRes.add(id);
+    }
+    uniqueRes.push(r);
+  }
+
+  // Detect distinct physical rooms & room types dynamically from PMS reservations
+  const resById = new Map<number, NormalizedRow>();
+  const roomsByType = new Map<string, Set<string>>();
+  const allPhysicalRooms = new Set<string>();
+  const allRoomTypes = new Set<string>();
+  const activeResList: NormalizedRow[] = [];
+
+  for (const r of uniqueRes) {
+    const resId = Number(r.id) || 0;
+    if (resId > 0) resById.set(resId, r);
+
+    const rt = String(r.roomtype ?? "").trim() || "Standard";
+    const rm = String(r.roomno ?? "").trim();
+    if (isHiddenRoomType(rt, rm, input.hiddenRoomTypes)) continue;
+
+    allRoomTypes.add(rt);
+    const isConnectingNumeric = /^\d+\s*-\s*\d+$/.test(rm);
+    const validRoom = Boolean(rm && rm !== "-" && rm !== "—");
+    if (validRoom && !isConnectingNumeric) {
+      allPhysicalRooms.add(rm);
+      const set = roomsByType.get(rt) ?? new Set<string>();
+      set.add(rm);
+      roomsByType.set(rt, set);
+    }
+
+    if (isInactiveResState(r)) continue;
+    activeResList.push(r);
+  }
+
+  const typeStats = new Map<string, { rented: number; revenue: number; maxDaily: number }>();
+  for (const rt of allRoomTypes) {
+    typeStats.set(rt, { rented: 0, revenue: 0, maxDaily: 0 });
+  }
+  const dailyStats = new Map<string, { rented: number; revenue: number }>();
+  for (const d of dayList) {
+    dailyStats.set(d, { rented: 0, revenue: 0 });
+  }
+
+  // Primary source matching InnGenius Revenue Analysis:
+  // count every non-hidden roomRates line by its charge product (room type) and chargedate.
+  const seenChg = new Set<string>();
+  const dayRentedByTypeMap = new Map<string, Map<string, number>>();
+  const hasChargeForResDay = new Set<string>();
+  const hasChargeForRoomDay = new Set<string>();
+
+  for (const c of input.charges) {
+    const k = `${c.id}|${c.typeofcharge}|${c.tax_id ?? ""}|${c.folioitem_id}|${c.amount}|${c.tax}|${c.product}`;
+    if (seenChg.has(k)) continue;
+    seenChg.add(k);
+
+    const tc = String(c.typeofcharge ?? "").toLowerCase();
+    if (!tc.includes("roomrate")) continue;
+    const cd = extractYmd(c.chargedate);
+    if (!cd || cd < periodStart || cd > periodEnd) continue;
+
+    const resId = Number(c.reservation_id ?? 0);
+    const linkedRes = resId > 0 ? resById.get(resId) : undefined;
+    // Never count Cancelled (state 5), No-Show (state 4), or Blocked/OOO (state 3)
+    if (linkedRes && isInactiveResState(linkedRes)) {
+      if (resId > 0) hasChargeForResDay.add(`${resId}|${cd}`);
+      continue;
+    }
+    const rawProduct = String(c.product ?? "").trim();
+    const rt = rawProduct || String(linkedRes?.roomtype ?? "").trim() || "Standard";
+    const linkedRm = String(linkedRes?.roomno ?? "").trim();
+
+    if (
+      isHiddenRoomType(rt, "", input.hiddenRoomTypes) ||
+      (!rawProduct &&
+        linkedRes &&
+        isHiddenRoomType(String(linkedRes.roomtype ?? ""), linkedRm, input.hiddenRoomTypes))
+    ) {
+      if (resId > 0) hasChargeForResDay.add(`${resId}|${cd}`);
+      continue;
+    }
+
+    const amt = Number(c.amount ?? 0);
+    allRoomTypes.add(rt);
+
+    if (resId > 0) {
+      hasChargeForResDay.add(`${resId}|${cd}`);
+    }
+    if (linkedRm && linkedRm !== "-" && linkedRm !== "—") {
+      hasChargeForRoomDay.add(`${linkedRm}|${cd}`);
+    }
+
+    const ts = typeStats.get(rt) ?? { rented: 0, revenue: 0, maxDaily: 0 };
+    ts.rented += 1;
+    ts.revenue += amt;
+    typeStats.set(rt, ts);
+
+    let dayMap = dayRentedByTypeMap.get(cd);
+    if (!dayMap) {
+      dayMap = new Map<string, number>();
+      dayRentedByTypeMap.set(cd, dayMap);
+    }
+    dayMap.set(rt, (dayMap.get(rt) ?? 0) + 1);
+
+    const ds = dailyStats.get(cd);
+    if (ds) {
+      ds.rented += 1;
+      ds.revenue += amt;
+    }
+  }
+
+  // Prefer Checked-In (state 1) before Checked-Out (2) or Pending (0) when falling back for uncharged nights
+  activeResList.sort((a, b) => {
+    const sa = Number(a.state ?? 0);
+    const sb = Number(b.state ?? 0);
+    const rank = (s: number) => (s === 1 ? 0 : s === 2 ? 1 : 2);
+    return rank(sa) - rank(sb);
+  });
+
+  // Fallback for active reservation nights missing from fetched chargesdb pages (e.g. older pages beyond fetch limit)
+  for (const d of dayList) {
+    const seenRoomOnDay = new Set<string>();
+    let dayMap = dayRentedByTypeMap.get(d);
+    if (!dayMap) {
+      dayMap = new Map<string, number>();
+      dayRentedByTypeMap.set(d, dayMap);
+    }
+
+    for (const r of activeResList) {
+      const cin = extractYmd(r.cindate);
+      const cout = extractYmd(r.coutdate);
+      if (!cin || !cout) continue;
+      const staysOnDay = cin === cout ? d === cin : d >= cin && d < cout;
+      if (!staysOnDay) continue;
+
+      const resId = Number(r.id ?? 0);
+      const rm = String(r.roomno ?? "").trim();
+      const hasValidRoom = Boolean(rm && rm !== "-" && rm !== "—");
+      const rateKey = `${resId}|${d}`;
+      const roomDayKey = hasValidRoom ? `${rm}|${d}` : "";
+
+      if (resId > 0 && hasChargeForResDay.has(rateKey)) continue;
+      if (roomDayKey && hasChargeForRoomDay.has(roomDayKey)) continue;
+
+      const dedupeKey = hasValidRoom
+        ? `rm:${rm}`
+        : `res:${resId || Math.random()}`;
+      if (seenRoomOnDay.has(dedupeKey)) continue;
+      seenRoomOnDay.add(dedupeKey);
+
+      const rt = String(r.roomtype ?? "").trim() || "Standard";
+      const nightRev = Number(r.avg_rate ?? 0);
+
+      const ts = typeStats.get(rt) ?? { rented: 0, revenue: 0, maxDaily: 0 };
+      ts.rented += 1;
+      ts.revenue += nightRev;
+      typeStats.set(rt, ts);
+
+      dayMap.set(rt, (dayMap.get(rt) ?? 0) + 1);
+
+      const ds = dailyStats.get(d)!;
+      ds.rented += 1;
+      ds.revenue += nightRev;
+    }
+
+    for (const [rt, cnt] of dayMap.entries()) {
+      const ts = typeStats.get(rt);
+      if (ts && cnt > ts.maxDaily) ts.maxDaily = cnt;
+    }
+  }
+
+  // Compute physical room count per type and hotel total (do not let split-charge counts exceed detected inventory)
+  const roomsCountByType = new Map<string, number>();
+  let totalPhysicalRooms = 0;
+  for (const rt of allRoomTypes) {
+    const detected = roomsByType.get(rt)?.size ?? 0;
+    const fallbackMax = typeStats.get(rt)?.maxDaily ?? 0;
+    const count = detected > 0 ? detected : fallbackMax;
+    if (count === 0 && (typeStats.get(rt)?.rented ?? 0) === 0 && (typeStats.get(rt)?.revenue ?? 0) === 0) {
+      continue;
+    }
+    const finalCount = Math.max(1, count);
+    roomsCountByType.set(rt, finalCount);
+    totalPhysicalRooms += finalCount;
+  }
+  totalPhysicalRooms = Math.max(allPhysicalRooms.size, totalPhysicalRooms);
+
+  const sortedTypes = Array.from(roomsCountByType.keys()).sort((a, b) =>
+    a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" })
+  );
+
+  const rows: NormalizedRow[] = [];
+
+  for (const rt of sortedTypes) {
+    const roomsCount = roomsCountByType.get(rt) ?? 1;
+    const totalRoom = roomsCount * periodNights;
+    const st = typeStats.get(rt) ?? { rented: 0, revenue: 0, maxDaily: 0 };
+    const rented = st.rented;
+    const available = totalRoom - rented;
+    const revenue = Number(st.revenue.toFixed(2));
+    const adr = rented > 0 ? Number((revenue / rented).toFixed(2)) : 0;
+    const ocp = totalRoom > 0 ? Number(((rented / totalRoom) * 100).toFixed(1)) : 0;
+    const revpar = totalRoom > 0 ? Number((revenue / totalRoom).toFixed(2)) : 0;
+
+    rows.push({
+      section: "Room Type Analysis",
+      room_type: rt,
+      date: periodStart,
+      day_name: "",
+      rooms_count: roomsCount,
+      total_room: totalRoom,
+      rented,
+      available,
+      revenue,
+      adr,
+      ocp,
+      revpar,
+      nights: periodNights,
+      period_start: periodStart,
+      period_end: periodEnd,
+      physical_rooms: totalPhysicalRooms,
+    });
+  }
+
+  for (const d of dayList) {
+    const ds = dailyStats.get(d) ?? { rented: 0, revenue: 0 };
+    const totalRoom = totalPhysicalRooms;
+    const rented = ds.rented;
+    const available = totalRoom - rented;
+    const revenue = Number(ds.revenue.toFixed(2));
+    const adr = rented > 0 ? Number((revenue / rented).toFixed(2)) : 0;
+    const ocp = totalRoom > 0 ? Number(((rented / totalRoom) * 100).toFixed(1)) : 0;
+    const revpar = totalRoom > 0 ? Number((revenue / totalRoom).toFixed(2)) : 0;
+
+    rows.push({
+      section: "Daily Analysis",
+      room_type: "",
+      date: d,
+      day_name: getYmdWeekdayShort(d),
+      rooms_count: totalRoom,
+      total_room: totalRoom,
+      rented,
+      available,
+      revenue,
+      adr,
+      ocp,
+      revpar,
+      nights: periodNights,
+      period_start: periodStart,
+      period_end: periodEnd,
+      physical_rooms: totalPhysicalRooms,
+    });
+  }
+
+  return rows;
 }
 
 export function isOnlyGarbledQuestionMarks(val: string): boolean {
@@ -3685,6 +4085,42 @@ export const DEFAULT_REPORT_TEMPLATES: ReportTemplate[] = [
       { id: "p3", label: "Categories", field: "category_name", aggregation: "distinct", format: "number" },
       { id: "p4", label: "Avg Price (Incl. Tax)", field: "price_including_percentage_tax", aggregation: "avg", format: "currency" },
     ],
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  },
+  {
+    id: "tpl-revenue-analysis",
+    name: "Revenue Analysis",
+    description:
+      "Room Type Analysis and Daily Analysis with Total Room, Rented, Available (Total Room - Rented), Revenue, ADR, Occupancy %, and RevPAR.",
+    category: "Accounting & Audit",
+    dataset: "revenue_analysis",
+    propertyIds: [],
+    clientVisible: true,
+    dateField: "date",
+    defaultDatePreset: "this_month",
+    visibleColumns: [
+      "section",
+      "room_type",
+      "date",
+      "day_name",
+      "total_room",
+      "rented",
+      "available",
+      "revenue",
+      "adr",
+      "ocp",
+      "revpar",
+    ],
+    columnAliases: {},
+    quickFilterFields: ["section", "room_type", "day_name"],
+    calculatedFields: [],
+    filters: [],
+    filterLogic: "AND",
+    groupBy: null,
+    sortBy: null,
+    chart: { type: "none", xField: "date", yField: "revenue", aggregation: "sum" },
+    kpis: [],
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
   },

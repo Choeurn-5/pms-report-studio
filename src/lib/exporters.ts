@@ -16,6 +16,10 @@ import {
   formatBfCheckout,
   formatBfTitleDate,
 } from "@/components/BreakfastBreakdownView";
+import {
+  formatRevSlashDate,
+  parseRevenueAnalysisRows,
+} from "@/components/RevenueAnalysisView";
 import type { ColumnType, NormalizedRow } from "@/types/pms";
 
 export interface ExportColumn {
@@ -1437,5 +1441,269 @@ export function exportBreakfastPdf(payload: ExportPayload) {
 
   doc.save(
     safeFileName(`${payload.propertyCode}-Breakfast-Breakdown-${bfDate}`, "pdf")
+  );
+}
+
+export function exportRevenueAnalysisXlsx(payload: ExportPayload) {
+  const wb = XLSX.utils.book_new();
+  const data = parseRevenueAnalysisRows(payload.rows);
+
+  const summarySheet = XLSX.utils.aoa_to_sheet([
+    [payload.propertyName, "", "Revenue Analysis"],
+    ["Starting Date", formatRevSlashDate(data.periodStart)],
+    ["Ending Date", formatRevSlashDate(data.periodEnd)],
+    ["Nights", data.nights],
+    ["Physical Rooms", data.physicalRooms],
+    ["Total Revenue", data.roomTypeTotals.revenue],
+    ["Rented Nights", data.roomTypeTotals.rented],
+    ["Available Nights", data.roomTypeTotals.available],
+    ["Occupancy %", `${data.roomTypeTotals.ocp}%`],
+    ["ADR", data.roomTypeTotals.adr],
+    ["RevPAR", data.roomTypeTotals.revpar],
+  ]);
+  summarySheet["!cols"] = [{ wch: 24 }, { wch: 20 }, { wch: 22 }];
+  XLSX.utils.book_append_sheet(wb, summarySheet, "Summary");
+
+  const rtSheet = XLSX.utils.aoa_to_sheet([
+    ["Room Type", "Total Room", "Rented", "Available", "Revenue", "ADR", "Ocp (%)", "RevPar"],
+    ...data.roomTypes.map((r) => [
+      r.roomType,
+      r.totalRoom,
+      r.rented,
+      r.available,
+      r.revenue,
+      r.adr,
+      `${r.ocp}%`,
+      r.revpar,
+    ]),
+    [
+      "Total",
+      data.roomTypeTotals.totalRoom,
+      data.roomTypeTotals.rented,
+      data.roomTypeTotals.available,
+      data.roomTypeTotals.revenue,
+      data.roomTypeTotals.adr,
+      `${data.roomTypeTotals.ocp}%`,
+      data.roomTypeTotals.revpar,
+    ],
+  ]);
+  rtSheet["!cols"] = [
+    { wch: 30 }, { wch: 12 }, { wch: 10 }, { wch: 12 },
+    { wch: 14 }, { wch: 12 }, { wch: 10 }, { wch: 12 },
+  ];
+  XLSX.utils.book_append_sheet(wb, rtSheet, "Room Type Analysis");
+
+  const dailySheet = XLSX.utils.aoa_to_sheet([
+    ["Date", "Day", "Total Room", "Rented", "Available", "Revenue", "ADR", "Ocp (%)", "RevPAR"],
+    ...data.daily.map((d) => [
+      d.dateSlash,
+      d.dayName,
+      d.totalRoom,
+      d.rented,
+      d.available,
+      d.revenue,
+      d.adr,
+      `${d.ocp}%`,
+      d.revpar,
+    ]),
+    [
+      "Total",
+      `${data.nights} Nights`,
+      data.dailyTotals.totalRoom,
+      data.dailyTotals.rented,
+      data.dailyTotals.available,
+      data.dailyTotals.revenue,
+      data.dailyTotals.adr,
+      `${data.dailyTotals.ocp}%`,
+      data.dailyTotals.revpar,
+    ],
+  ]);
+  dailySheet["!cols"] = [
+    { wch: 14 }, { wch: 8 }, { wch: 12 }, { wch: 10 }, { wch: 12 },
+    { wch: 14 }, { wch: 12 }, { wch: 10 }, { wch: 12 },
+  ];
+  XLSX.utils.book_append_sheet(wb, dailySheet, "Daily Analysis");
+
+  const out = XLSX.write(wb, { bookType: "xlsx", type: "array" });
+  const blob = new Blob([out], {
+    type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  });
+  triggerDownload(
+    blob,
+    safeFileName(`${payload.propertyCode}-Revenue-Analysis-${data.periodStart}`, "xlsx")
+  );
+}
+
+export function exportRevenueAnalysisPdf(payload: ExportPayload) {
+  const data = parseRevenueAnalysisRows(payload.rows);
+  const doc = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4" });
+  const pageW = 595.28;
+  const pageH = 841.89;
+  const margin = 28;
+
+  const drawPageHeader = () => {
+    doc.setFillColor(14, 165, 233);
+    doc.rect(pageW - margin - 240, 22, 240, 20, "F");
+    doc.setTextColor(255);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(11);
+    doc.text("Revenue Analysis", pageW - margin - 10, 36, { align: "right" });
+
+    doc.setTextColor(15, 23, 42);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(12);
+    doc.text(`${payload.propertyName} (${payload.currency})`, margin, 52);
+  };
+
+  drawPageHeader();
+  doc.setFontSize(9.5);
+  doc.setTextColor(51, 65, 85);
+  doc.text(`Starting Date:  ${formatRevSlashDate(data.periodStart)}`, margin, 74);
+  doc.text(`Ending Date:    ${formatRevSlashDate(data.periodEnd)}`, margin, 89);
+  doc.text(`Nights: ${data.nights}`, margin, 104);
+
+  const fmtNum = (n: number) =>
+    n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const fmtPct = (p: number) => (Number.isInteger(p) ? `${p}%` : `${p.toFixed(1)}%`);
+
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(13);
+  doc.setTextColor(15, 23, 42);
+  doc.text("Room Type Analysis", margin, 132);
+
+  const lastDoc = doc as unknown as { lastAutoTable?: { finalY?: number } };
+  autoTable(doc, {
+    startY: 140,
+    margin: { left: margin, right: margin, top: 64, bottom: 38 },
+    head: [[
+      "Room Type",
+      { content: "Total Room", styles: { halign: "center" } },
+      { content: "Rented", styles: { halign: "center" } },
+      { content: "Available", styles: { halign: "center" } },
+      { content: "Revenue", styles: { halign: "right" } },
+      { content: "ADR", styles: { halign: "right" } },
+      { content: "Ocp", styles: { halign: "right" } },
+      { content: "RevPar", styles: { halign: "right" } },
+    ]],
+    body: [
+      ...data.roomTypes.map((r) => [
+        r.roomType,
+        String(r.totalRoom),
+        String(r.rented),
+        String(r.available),
+        fmtNum(r.revenue),
+        fmtNum(r.adr),
+        fmtPct(r.ocp),
+        fmtNum(r.revpar),
+      ]),
+      [
+        { content: "Total", styles: { fontStyle: "bold" as const } },
+        { content: String(data.roomTypeTotals.totalRoom), styles: { fontStyle: "bold" as const } },
+        { content: String(data.roomTypeTotals.rented), styles: { fontStyle: "bold" as const } },
+        { content: String(data.roomTypeTotals.available), styles: { fontStyle: "bold" as const } },
+        { content: fmtNum(data.roomTypeTotals.revenue), styles: { fontStyle: "bold" as const } },
+        { content: fmtNum(data.roomTypeTotals.adr), styles: { fontStyle: "bold" as const } },
+        { content: fmtPct(data.roomTypeTotals.ocp), styles: { fontStyle: "bold" as const } },
+        { content: fmtNum(data.roomTypeTotals.revpar), styles: { fontStyle: "bold" as const } },
+      ],
+    ],
+    theme: "plain",
+    styles: { fontSize: 8.5, cellPadding: 3.5, textColor: [15, 23, 42] },
+    headStyles: { fontStyle: "bold", textColor: [15, 23, 42], lineWidth: { bottom: 0.8 }, lineColor: [51, 65, 85] },
+    columnStyles: {
+      1: { halign: "center" },
+      2: { halign: "center" },
+      3: { halign: "center" },
+      4: { halign: "right" },
+      5: { halign: "right" },
+      6: { halign: "right" },
+      7: { halign: "right" },
+    },
+    didDrawPage: () => {
+      if (doc.getNumberOfPages() > 1) drawPageHeader();
+    },
+  });
+
+  const nextY = (lastDoc.lastAutoTable?.finalY ?? 360) + 22;
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(13);
+  doc.setTextColor(15, 23, 42);
+  doc.text("Daily Analysis", margin, nextY);
+
+  autoTable(doc, {
+    startY: nextY + 8,
+    margin: { left: margin, right: margin, top: 64, bottom: 38 },
+    head: [[
+      "Date",
+      "Day",
+      { content: "Total Room", styles: { halign: "center" } },
+      { content: "Rented", styles: { halign: "center" } },
+      { content: "Available", styles: { halign: "center" } },
+      { content: "Revenue", styles: { halign: "right" } },
+      { content: "ADR", styles: { halign: "right" } },
+      { content: "Ocp", styles: { halign: "right" } },
+      { content: "RevPAR", styles: { halign: "right" } },
+    ]],
+    body: [
+      ...data.daily.map((d) => [
+        d.dateSlash,
+        d.dayName,
+        String(d.totalRoom),
+        String(d.rented),
+        String(d.available),
+        fmtNum(d.revenue),
+        fmtNum(d.adr),
+        fmtPct(d.ocp),
+        fmtNum(d.revpar),
+      ]),
+      [
+        { content: "Total", colSpan: 2, styles: { fontStyle: "bold" as const } },
+        { content: String(data.dailyTotals.totalRoom), styles: { fontStyle: "bold" as const } },
+        { content: String(data.dailyTotals.rented), styles: { fontStyle: "bold" as const } },
+        { content: String(data.dailyTotals.available), styles: { fontStyle: "bold" as const } },
+        { content: fmtNum(data.dailyTotals.revenue), styles: { fontStyle: "bold" as const } },
+        { content: fmtNum(data.dailyTotals.adr), styles: { fontStyle: "bold" as const } },
+        { content: fmtPct(data.dailyTotals.ocp), styles: { fontStyle: "bold" as const } },
+        { content: fmtNum(data.dailyTotals.revpar), styles: { fontStyle: "bold" as const } },
+      ],
+    ],
+    theme: "plain",
+    styles: { fontSize: 8.5, cellPadding: 3.5, textColor: [15, 23, 42] },
+    headStyles: { fontStyle: "bold", textColor: [15, 23, 42], lineWidth: { bottom: 0.8 }, lineColor: [51, 65, 85] },
+    columnStyles: {
+      2: { halign: "center" },
+      3: { halign: "center" },
+      4: { halign: "center" },
+      5: { halign: "right" },
+      6: { halign: "right" },
+      7: { halign: "right" },
+      8: { halign: "right" },
+    },
+    didDrawPage: () => {
+      if (doc.getNumberOfPages() > 1) drawPageHeader();
+    },
+  });
+
+  const pageCount = doc.getNumberOfPages();
+  const stamp = new Date().toLocaleString("en-GB", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+    timeZone: "Asia/Phnom_Penh",
+  });
+  for (let p = 1; p <= pageCount; p++) {
+    doc.setPage(p);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8);
+    doc.setTextColor(71, 85, 105);
+    doc.text(stamp.toUpperCase(), margin, pageH - 18);
+    doc.text(`Page ${p} of ${pageCount}`, pageW - margin, pageH - 18, { align: "right" });
+  }
+
+  doc.save(
+    safeFileName(`${payload.propertyCode}-Revenue-Analysis-${data.periodStart}`, "pdf")
   );
 }

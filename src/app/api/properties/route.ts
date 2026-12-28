@@ -199,6 +199,16 @@ export async function POST(req: NextRequest) {
       body.productSheetUrl !== undefined
         ? body.productSheetUrl.trim()
         : existing?.productSheetUrl || "",
+    hiddenRoomTypes:
+      body.hiddenRoomTypes !== undefined
+        ? Array.from(
+            new Set(
+              body.hiddenRoomTypes
+                .map((s) => String(s).trim())
+                .filter(Boolean)
+            )
+          )
+        : existing?.hiddenRoomTypes,
     textOverrides:
       body.textOverrides !== undefined
         ? sanitizeOverrides(body.textOverrides)

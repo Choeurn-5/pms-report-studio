@@ -12,7 +12,8 @@ export type CombinedDatasetKey =
   | "combined_daily"
   | "pos_checks"
   | "night_audit"
-  | "breakfast_breakdown";
+  | "breakfast_breakdown"
+  | "revenue_analysis";
 
 export type DatasetKey = RawDatasetKey | CombinedDatasetKey;
 
@@ -63,6 +64,7 @@ export interface PropertyConfig {
   notes?: string;
   portalSlug?: string;
   productSheetUrl?: string;
+  hiddenRoomTypes?: string[];
   textOverrides?: Record<string, string>;
   createdAt: string;
   updatedAt: string;
@@ -87,6 +89,7 @@ export interface PublicPropertyConfig {
   notes?: string;
   portalSlug?: string;
   productSheetUrl?: string;
+  hiddenRoomTypes?: string[];
   textOverrides?: Record<string, string>;
   createdAt: string;
   updatedAt: string;
