@@ -84,6 +84,9 @@ export interface NightAuditParsedData {
   itemSales: { product: string; category: string; qty: number; amount: number }[];
   itemSalesTotalQty: number;
   itemSalesTotalAmt: number;
+  extraCharges: { product: string; category: string; qty: number; amount: number }[];
+  extraChargesTotalQty: number;
+  extraChargesTotalAmt: number;
   inHouseGuests: NormalizedRow[];
   nextArrivals: NormalizedRow[];
   nextDepartures: NormalizedRow[];
@@ -97,6 +100,7 @@ export function parseNightAuditRows(rows: NormalizedRow[]): NightAuditParsedData
   const cashierRows: { type: string; amount: number }[] = [];
   const depositRows: { type: string; amount: number }[] = [];
   const itemSales: { product: string; category: string; qty: number; amount: number }[] = [];
+  const extraCharges: { product: string; category: string; qty: number; amount: number }[] = [];
   const inHouseGuests: NormalizedRow[] = [];
   const nextArrivals: NormalizedRow[] = [];
   const nextDepartures: NormalizedRow[] = [];
@@ -124,6 +128,13 @@ export function parseNightAuditRows(rows: NormalizedRow[]): NightAuditParsedData
       itemSales.push({
         product: String(r.product || r.stat_label || "Item"),
         category: String(r.category_name || "POS"),
+        qty: Number(r.qty ?? 0),
+        amount: Number(r.amount ?? 0),
+      });
+    } else if (sec === "Extra Charge") {
+      extraCharges.push({
+        product: String(r.product || r.stat_label || "Extra Charge"),
+        category: String(r.category_name || "Add-on"),
         qty: Number(r.qty ?? 0),
         amount: Number(r.amount ?? 0),
       });
@@ -159,6 +170,12 @@ export function parseNightAuditRows(rows: NormalizedRow[]): NightAuditParsedData
   const itemSalesTotalAmt = Number(
     itemSales.reduce((s, i) => s + i.amount, 0).toFixed(2)
   );
+  const extraChargesTotalQty = Number(
+    extraCharges.reduce((s, i) => s + i.qty, 0).toFixed(2)
+  );
+  const extraChargesTotalAmt = Number(
+    extraCharges.reduce((s, i) => s + i.amount, 0).toFixed(2)
+  );
 
   return {
     periodStart: String(first.period_start ?? first.audit_date ?? ""),
@@ -186,6 +203,9 @@ export function parseNightAuditRows(rows: NormalizedRow[]): NightAuditParsedData
     itemSales,
     itemSalesTotalQty,
     itemSalesTotalAmt,
+    extraCharges,
+    extraChargesTotalQty,
+    extraChargesTotalAmt,
     inHouseGuests,
     nextArrivals,
     nextDepartures,
@@ -780,7 +800,7 @@ export function NightAuditReportView({
         </div>
       </div>
 
-      {/* Item Sales */}
+      {/* Item Sales (POS / F&B) */}
       <section className="space-y-1.5">
         <h3 className="text-sm sm:text-base font-bold tracking-tight">
           Item Sales
@@ -812,14 +832,14 @@ export function NightAuditReportView({
                       colSpan={4}
                       className="py-4 px-3 text-center text-[var(--text-muted)]"
                     >
-                      No POS / add-on item sales posted for this period
+                      No POS item sales posted for this period
                     </td>
                   </tr>
                 ) : (
                   <>
                     {data.itemSales.map((it) => (
                       <tr
-                        key={it.product}
+                        key={`${it.product}-${it.category}`}
                         className="border-t border-[var(--border-subtle)]"
                       >
                         <td className="py-1.5 px-3 border-r border-[var(--border-subtle)] font-medium">
@@ -848,6 +868,84 @@ export function NightAuditReportView({
                       </td>
                       <td className="py-2 px-3 text-right font-mono tabular-nums">
                         {formatNaMoney(data.itemSalesTotalAmt, 2)}
+                      </td>
+                    </tr>
+                  </>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      {/* Extra Charge (Add-ons & Other Non-POS Charges) */}
+      <section className="space-y-1.5">
+        <h3 className="text-sm sm:text-base font-bold tracking-tight">
+          Extra Charge
+          <span className="ml-2 rounded-full bg-amber-500/10 border border-amber-500/30 px-2 py-0.5 text-[11px] font-mono font-semibold text-amber-700 dark:text-amber-300">
+            {data.extraCharges.length}
+          </span>
+        </h3>
+        <div className="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-xs">
+              <thead>
+                <tr className="bg-amber-100/80 dark:bg-amber-900/35 text-left">
+                  <th className="py-2 px-3 border-r border-[var(--border-subtle)] font-bold">
+                    Charge / Description
+                  </th>
+                  <th className="py-2 px-3 border-r border-[var(--border-subtle)] font-bold">
+                    Category / Type
+                  </th>
+                  <th className="py-2 px-3 border-r border-[var(--border-subtle)] text-right font-bold">
+                    Qty
+                  </th>
+                  <th className="py-2 px-3 text-right font-bold">Amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.extraCharges.length === 0 ? (
+                  <tr className="border-t border-[var(--border-subtle)]">
+                    <td
+                      colSpan={4}
+                      className="py-4 px-3 text-center text-[var(--text-muted)]"
+                    >
+                      No extra charges or add-ons posted for this period
+                    </td>
+                  </tr>
+                ) : (
+                  <>
+                    {data.extraCharges.map((ex) => (
+                      <tr
+                        key={`${ex.product}-${ex.category}`}
+                        className="border-t border-[var(--border-subtle)]"
+                      >
+                        <td className="py-1.5 px-3 border-r border-[var(--border-subtle)] font-medium">
+                          {ex.product}
+                        </td>
+                        <td className="py-1.5 px-3 border-r border-[var(--border-subtle)] text-[var(--text-secondary)]">
+                          {ex.category}
+                        </td>
+                        <td className="py-1.5 px-3 border-r border-[var(--border-subtle)] text-right font-mono tabular-nums">
+                          {formatNaNumber(ex.qty)}
+                        </td>
+                        <td className="py-1.5 px-3 text-right font-mono tabular-nums">
+                          {formatNaMoney(ex.amount, 2)}
+                        </td>
+                      </tr>
+                    ))}
+                    <tr className="border-t-2 border-[var(--border-strong)] font-bold bg-amber-100/60 dark:bg-amber-900/30">
+                      <td
+                        colSpan={2}
+                        className="py-2 px-3 border-r border-[var(--border-subtle)]"
+                      >
+                        Total Extra Charges
+                      </td>
+                      <td className="py-2 px-3 border-r border-[var(--border-subtle)] text-right font-mono tabular-nums">
+                        {formatNaNumber(data.extraChargesTotalQty)}
+                      </td>
+                      <td className="py-2 px-3 text-right font-mono tabular-nums">
+                        {formatNaMoney(data.extraChargesTotalAmt, 2)}
                       </td>
                     </tr>
                   </>

@@ -13,6 +13,11 @@ import {
   normalizeDatasetRows,
 } from "@/lib/datasets";
 import { addDaysYmd, extractYmd } from "@/lib/dates";
+import {
+  fetchProductSheetMapping,
+  maybeAutoSyncNewProducts,
+  mergeProductSheetOntoCatalogRows,
+} from "@/lib/product-sheet";
 import type {
   CombinedDatasetKey,
   DatasetKey,
@@ -57,6 +62,14 @@ export interface FetchDatasetResult {
   totalRawRows: number;
   truncated: boolean;
   fetchedAt: string;
+  sheetSync?: {
+    sheetConfigured: boolean;
+    sheetUrl?: string;
+    sheetError?: string;
+    mappedCount: number;
+    newCount: number;
+    autoSyncedCount: number;
+  };
 }
 
 export function buildAuthHeader(username: string, password: string): string {
@@ -311,54 +324,61 @@ async function fetchCombinedDataset(options: {
 
   if (dataset === "combined_ledger") {
     const useDateStop = activeDateField === "activity_date" ? startDate : undefined;
-    const [paymentsRes, chargesRes, resRes, shiftsRes, prodRes] = await Promise.all([
-      fetchRawDataset({
-        property,
-        dataset: "paymentsdb",
-        authHeader,
-        startDate: useDateStop,
-        dateField: "date_day",
-        maxPages,
-        forceRefresh,
-      }),
-      fetchRawDataset({
-        property,
-        dataset: "chargesdb",
-        authHeader,
-        startDate: useDateStop,
-        dateField: "chargedate",
-        maxPages,
-        forceRefresh,
-      }),
-      fetchRawDataset({
-        property,
-        dataset: "reservationdetaileddb",
-        authHeader,
-        maxPages: lookupPages,
-        forceRefresh,
-      }),
-      fetchRawDataset({
-        property,
-        dataset: "shift_activations",
-        authHeader,
-        maxPages: lookupPages,
-        forceRefresh,
-      }),
-      fetchRawDataset({
-        property,
-        dataset: "FullProductList",
-        authHeader,
-        maxPages: 3,
-        forceRefresh,
-      }),
-    ]);
+    const [paymentsRes, chargesRes, resRes, shiftsRes, prodRes, sheetMapping] =
+      await Promise.all([
+        fetchRawDataset({
+          property,
+          dataset: "paymentsdb",
+          authHeader,
+          startDate: useDateStop,
+          dateField: "date_day",
+          maxPages,
+          forceRefresh,
+        }),
+        fetchRawDataset({
+          property,
+          dataset: "chargesdb",
+          authHeader,
+          startDate: useDateStop,
+          dateField: "chargedate",
+          maxPages,
+          forceRefresh,
+        }),
+        fetchRawDataset({
+          property,
+          dataset: "reservationdetaileddb",
+          authHeader,
+          maxPages: lookupPages,
+          forceRefresh,
+        }),
+        fetchRawDataset({
+          property,
+          dataset: "shift_activations",
+          authHeader,
+          maxPages: lookupPages,
+          forceRefresh,
+        }),
+        fetchRawDataset({
+          property,
+          dataset: "FullProductList",
+          authHeader,
+          maxPages: 20,
+          forceRefresh,
+        }),
+        fetchProductSheetMapping(property.productSheetUrl, forceRefresh),
+      ]);
+
+    const { rows: enrichedProducts } = mergeProductSheetOntoCatalogRows(
+      prodRes.rows,
+      sheetMapping
+    );
 
     const joined = buildCombinedLedgerRows({
       payments: paymentsRes.rows,
       charges: chargesRes.rows,
       reservations: resRes.rows,
       shifts: shiftsRes.rows,
-      products: prodRes.rows,
+      products: enrichedProducts,
     });
 
     const filtered = filterByDateRange(joined, activeDateField, startDate, endDate);
@@ -493,54 +513,61 @@ async function fetchCombinedDataset(options: {
 
   if (dataset === "pos_checks") {
     const safeStopDate = startDate ? addDaysYmd(startDate, -1) : undefined;
-    const [chargesRes, paymentsRes, prodRes, resRes, shiftsRes] = await Promise.all([
-      fetchRawDataset({
-        property,
-        dataset: "chargesdb",
-        authHeader,
-        startDate,
-        dateField: "chargedate",
-        stopDateField: "created_day",
-        stopStartDate: safeStopDate,
-        maxPages,
-        forceRefresh,
-      }),
-      fetchRawDataset({
-        property,
-        dataset: "paymentsdb",
-        authHeader,
-        startDate: safeStopDate,
-        dateField: "date_day",
-        maxPages,
-        forceRefresh,
-      }),
-      fetchRawDataset({
-        property,
-        dataset: "FullProductList",
-        authHeader,
-        maxPages: 3,
-        forceRefresh: false,
-      }),
-      fetchRawDataset({
-        property,
-        dataset: "reservationdetaileddb",
-        authHeader,
-        maxPages: Math.min(4, lookupPages),
-        forceRefresh: false,
-      }),
-      fetchRawDataset({
-        property,
-        dataset: "shift_activations",
-        authHeader,
-        maxPages: Math.min(4, lookupPages),
-        forceRefresh: false,
-      }),
-    ]);
+    const [chargesRes, paymentsRes, prodRes, resRes, shiftsRes, sheetMapping] =
+      await Promise.all([
+        fetchRawDataset({
+          property,
+          dataset: "chargesdb",
+          authHeader,
+          startDate,
+          dateField: "chargedate",
+          stopDateField: "created_day",
+          stopStartDate: safeStopDate,
+          maxPages,
+          forceRefresh,
+        }),
+        fetchRawDataset({
+          property,
+          dataset: "paymentsdb",
+          authHeader,
+          startDate: safeStopDate,
+          dateField: "date_day",
+          maxPages,
+          forceRefresh,
+        }),
+        fetchRawDataset({
+          property,
+          dataset: "FullProductList",
+          authHeader,
+          maxPages: 20,
+          forceRefresh: false,
+        }),
+        fetchRawDataset({
+          property,
+          dataset: "reservationdetaileddb",
+          authHeader,
+          maxPages: Math.min(4, lookupPages),
+          forceRefresh: false,
+        }),
+        fetchRawDataset({
+          property,
+          dataset: "shift_activations",
+          authHeader,
+          maxPages: Math.min(4, lookupPages),
+          forceRefresh: false,
+        }),
+        fetchProductSheetMapping(property.productSheetUrl, forceRefresh),
+      ]);
+
+    const { rows: enrichedProducts } = mergeProductSheetOntoCatalogRows(
+      prodRes.rows,
+      sheetMapping
+    );
 
     const rows = buildPosCheckRows({
       charges: chargesRes.rows,
       payments: paymentsRes.rows,
-      products: prodRes.rows,
+      products: enrichedProducts,
       reservations: resRes.rows,
       shifts: shiftsRes.rows,
       startDate,
@@ -569,53 +596,60 @@ async function fetchCombinedDataset(options: {
 
   if (dataset === "night_audit") {
     const safeStopDate = startDate ? addDaysYmd(startDate, -1) : undefined;
-    const [resRes, chargesRes, paymentsRes, prodRes, shiftsRes] = await Promise.all([
-      fetchRawDataset({
-        property,
-        dataset: "reservationdetaileddb",
-        authHeader,
-        maxPages: Math.max(lookupPages, 12),
-        forceRefresh,
-      }),
-      fetchRawDataset({
-        property,
-        dataset: "chargesdb",
-        authHeader,
-        stopDateField: "created_day",
-        stopStartDate: safeStopDate ? addDaysYmd(safeStopDate, -30) : undefined,
-        maxPages,
-        forceRefresh,
-      }),
-      fetchRawDataset({
-        property,
-        dataset: "paymentsdb",
-        authHeader,
-        startDate: safeStopDate,
-        dateField: "date_day",
-        maxPages,
-        forceRefresh,
-      }),
-      fetchRawDataset({
-        property,
-        dataset: "FullProductList",
-        authHeader,
-        maxPages: 3,
-        forceRefresh: false,
-      }),
-      fetchRawDataset({
-        property,
-        dataset: "shift_activations",
-        authHeader,
-        maxPages: Math.min(4, lookupPages),
-        forceRefresh: false,
-      }),
-    ]);
+    const [resRes, chargesRes, paymentsRes, prodRes, shiftsRes, sheetMapping] =
+      await Promise.all([
+        fetchRawDataset({
+          property,
+          dataset: "reservationdetaileddb",
+          authHeader,
+          maxPages: Math.max(lookupPages, 12),
+          forceRefresh,
+        }),
+        fetchRawDataset({
+          property,
+          dataset: "chargesdb",
+          authHeader,
+          stopDateField: "created_day",
+          stopStartDate: safeStopDate ? addDaysYmd(safeStopDate, -30) : undefined,
+          maxPages,
+          forceRefresh,
+        }),
+        fetchRawDataset({
+          property,
+          dataset: "paymentsdb",
+          authHeader,
+          startDate: safeStopDate,
+          dateField: "date_day",
+          maxPages,
+          forceRefresh,
+        }),
+        fetchRawDataset({
+          property,
+          dataset: "FullProductList",
+          authHeader,
+          maxPages: 20,
+          forceRefresh: false,
+        }),
+        fetchRawDataset({
+          property,
+          dataset: "shift_activations",
+          authHeader,
+          maxPages: Math.min(4, lookupPages),
+          forceRefresh: false,
+        }),
+        fetchProductSheetMapping(property.productSheetUrl, forceRefresh),
+      ]);
+
+    const { rows: enrichedProducts } = mergeProductSheetOntoCatalogRows(
+      prodRes.rows,
+      sheetMapping
+    );
 
     const rows = buildNightAuditRows({
       reservations: resRes.rows,
       charges: chargesRes.rows,
       payments: paymentsRes.rows,
-      products: prodRes.rows,
+      products: enrichedProducts,
       shifts: shiftsRes.rows,
       startDate,
       endDate,
@@ -761,6 +795,54 @@ export async function fetchPropertyDataset(options: {
         forceRefresh,
       });
 
+  if (dataset === "FullProductList") {
+    const sheetMapping = await fetchProductSheetMapping(
+      property.productSheetUrl,
+      forceRefresh
+    );
+    const initialMerge = mergeProductSheetOntoCatalogRows(result.rows, sheetMapping);
+    let finalRows = initialMerge.rows;
+    let autoSyncedCount = 0;
+
+    if (
+      property.productSheetUrl?.trim() &&
+      sheetMapping &&
+      !sheetMapping.error &&
+      initialMerge.stats.newMissingRows.length > 0
+    ) {
+      const syncOut = await maybeAutoSyncNewProducts({
+        propertyId: property.id,
+        sheetUrl: property.productSheetUrl,
+        catalogRows: result.rows,
+      });
+      autoSyncedCount = syncOut.autoSyncedCount;
+      if (autoSyncedCount > 0) {
+        const refreshedMapping = await fetchProductSheetMapping(
+          property.productSheetUrl,
+          true
+        );
+        finalRows = mergeProductSheetOntoCatalogRows(
+          result.rows,
+          refreshedMapping,
+          syncOut.newlySyncedIds
+        ).rows;
+      }
+    }
+
+    return {
+      ...result,
+      rows: applyPropertyTextOverrides(finalRows, property.textOverrides),
+      sheetSync: {
+        sheetConfigured: Boolean(property.productSheetUrl?.trim()),
+        sheetUrl: property.productSheetUrl?.trim() || undefined,
+        sheetError: sheetMapping?.error,
+        mappedCount: initialMerge.stats.mappedCount,
+        newCount: Math.max(0, initialMerge.stats.newMissingRows.length - autoSyncedCount),
+        autoSyncedCount,
+      },
+    };
+  }
+
   return {
     ...result,
     rows: applyPropertyTextOverrides(result.rows, property.textOverrides),
@@ -791,7 +873,7 @@ export async function scanPropertyGarbledText(
       property,
       dataset: "FullProductList",
       authHeader,
-      maxPages: 3,
+      maxPages: 20,
       forceRefresh: false,
     }),
     fetchRawDataset({

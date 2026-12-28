@@ -969,6 +969,14 @@ export function exportNightAuditXlsx(payload: ExportPayload) {
   itemsSheet["!cols"] = [{ wch: 30 }, { wch: 20 }, { wch: 10 }, { wch: 14 }];
   XLSX.utils.book_append_sheet(wb, itemsSheet, "Item Sales");
 
+  const extraSheet = XLSX.utils.aoa_to_sheet([
+    ["Charge / Description", "Category / Type", "Qty", "Amount"],
+    ...data.extraCharges.map((ex) => [ex.product, ex.category, ex.qty, ex.amount]),
+    ["TOTAL", "", data.extraChargesTotalQty, data.extraChargesTotalAmt],
+  ]);
+  extraSheet["!cols"] = [{ wch: 30 }, { wch: 20 }, { wch: 10 }, { wch: 14 }];
+  XLSX.utils.book_append_sheet(wb, extraSheet, "Extra Charge");
+
   const appendGuestSheet = (
     name: string,
     list: NormalizedRow[],
@@ -1130,19 +1138,79 @@ export function exportNightAuditPdf(payload: ExportPayload) {
     bodyStyles: { fontSize: 7.5 },
   });
 
-  if (data.itemSales.length > 0) {
-    autoTable(doc, {
-      startY: (lastDoc.lastAutoTable?.finalY ?? 360) + 14,
-      margin: { left: margin, right: margin },
-      head: [["Item Sales", "Category", "Qty", "Amount"]],
-      body: [
-        ...data.itemSales.map((it) => [it.product, it.category, String(it.qty), it.amount.toFixed(2)]),
-        ["TOTAL", "", String(data.itemSalesTotalQty), data.itemSalesTotalAmt.toFixed(2)],
-      ],
-      headStyles: { fillColor: [226, 232, 240], textColor: [15, 23, 42], fontSize: 8 },
-      bodyStyles: { fontSize: 7.5 },
-    });
-  }
+  // Item Sales (POS / F&B)
+  autoTable(doc, {
+    startY: (lastDoc.lastAutoTable?.finalY ?? 360) + 14,
+    margin: { left: margin, right: margin },
+    head: [["Item Sales (POS)", "Category", "Qty", "Amount"]],
+    body:
+      data.itemSales.length === 0
+        ? [
+            [
+              {
+                content: "No POS item sales posted for this period",
+                colSpan: 4,
+                styles: { halign: "center" as const, textColor: [100, 116, 139] as [number, number, number] },
+              },
+            ],
+          ]
+        : [
+            ...data.itemSales.map((it) => [
+              it.product,
+              it.category,
+              { content: String(it.qty), styles: { halign: "right" as const } },
+              { content: it.amount.toFixed(2), styles: { halign: "right" as const } },
+            ]),
+            [
+              { content: "Total Item Sales", colSpan: 2, styles: { fontStyle: "bold" as const, fillColor: [241, 245, 249] as [number, number, number] } },
+              { content: String(data.itemSalesTotalQty), styles: { fontStyle: "bold" as const, halign: "right" as const, fillColor: [241, 245, 249] as [number, number, number] } },
+              { content: data.itemSalesTotalAmt.toFixed(2), styles: { fontStyle: "bold" as const, halign: "right" as const, fillColor: [241, 245, 249] as [number, number, number] } },
+            ],
+          ],
+    columnStyles: {
+      2: { halign: "right" },
+      3: { halign: "right" },
+    },
+    headStyles: { fillColor: [226, 232, 240], textColor: [15, 23, 42], fontSize: 8 },
+    bodyStyles: { fontSize: 7.5 },
+  });
+
+  // Extra Charge (Add-ons & Other Non-POS Charges)
+  autoTable(doc, {
+    startY: (lastDoc.lastAutoTable?.finalY ?? 420) + 14,
+    margin: { left: margin, right: margin },
+    head: [["Extra Charge", "Category / Type", "Qty", "Amount"]],
+    body:
+      data.extraCharges.length === 0
+        ? [
+            [
+              {
+                content: "No extra charges or add-ons posted for this period",
+                colSpan: 4,
+                styles: { halign: "center" as const, textColor: [100, 116, 139] as [number, number, number] },
+              },
+            ],
+          ]
+        : [
+            ...data.extraCharges.map((ex) => [
+              ex.product,
+              ex.category,
+              { content: String(ex.qty), styles: { halign: "right" as const } },
+              { content: ex.amount.toFixed(2), styles: { halign: "right" as const } },
+            ]),
+            [
+              { content: "Total Extra Charges", colSpan: 2, styles: { fontStyle: "bold" as const, fillColor: [254, 243, 199] as [number, number, number] } },
+              { content: String(data.extraChargesTotalQty), styles: { fontStyle: "bold" as const, halign: "right" as const, fillColor: [254, 243, 199] as [number, number, number] } },
+              { content: data.extraChargesTotalAmt.toFixed(2), styles: { fontStyle: "bold" as const, halign: "right" as const, fillColor: [254, 243, 199] as [number, number, number] } },
+            ],
+          ],
+    columnStyles: {
+      2: { halign: "right" },
+      3: { halign: "right" },
+    },
+    headStyles: { fillColor: [254, 243, 199], textColor: [15, 23, 42], fontSize: 8 },
+    bodyStyles: { fontSize: 7.5 },
+  });
 
   const addGuestPdfTable = (
     title: string,

@@ -102,10 +102,13 @@ export async function POST(req: NextRequest) {
     const result = await fetchPropertyDataset({
       property,
       dataset: body.dataset,
-      startDate: body.startDate || undefined,
-      endDate: body.endDate || undefined,
+      startDate: body.dataset === "FullProductList" ? undefined : body.startDate || undefined,
+      endDate: body.dataset === "FullProductList" ? undefined : body.endDate || undefined,
       dateField: body.dateField || undefined,
-      maxPages: body.maxPages ?? 12,
+      maxPages:
+        body.dataset === "FullProductList"
+          ? Math.max(body.maxPages ?? 12, 20)
+          : body.maxPages ?? 12,
       forceRefresh: Boolean(body.forceRefresh),
     });
 

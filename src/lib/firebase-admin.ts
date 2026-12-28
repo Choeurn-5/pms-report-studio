@@ -52,6 +52,20 @@ function parseServiceAccountFromEnv(): ServiceAccount | null {
   return null;
 }
 
+export function getServiceAccountCredentials(): {
+  projectId: string;
+  clientEmail: string;
+  privateKey: string;
+} | null {
+  const sa = parseServiceAccountFromEnv();
+  if (!sa || !sa.projectId || !sa.clientEmail || !sa.privateKey) return null;
+  return {
+    projectId: sa.projectId,
+    clientEmail: sa.clientEmail,
+    privateKey: sa.privateKey,
+  };
+}
+
 export function isFirestoreConfigured(): boolean {
   return parseServiceAccountFromEnv() !== null;
 }

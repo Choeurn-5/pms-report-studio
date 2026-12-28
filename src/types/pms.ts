@@ -61,6 +61,7 @@ export interface PropertyConfig {
   enabled: boolean;
   enabledDatasets: DatasetKey[];
   notes?: string;
+  productSheetUrl?: string;
   textOverrides?: Record<string, string>;
   createdAt: string;
   updatedAt: string;
@@ -83,6 +84,7 @@ export interface PublicPropertyConfig {
   enabled: boolean;
   enabledDatasets: DatasetKey[];
   notes?: string;
+  productSheetUrl?: string;
   textOverrides?: Record<string, string>;
   createdAt: string;
   updatedAt: string;
@@ -155,6 +157,7 @@ export interface ReportTemplate {
   category: string;
   dataset: DatasetKey;
   propertyIds: string[]; // empty => all properties
+  hiddenPropertyIds?: string[]; // explicit per-property hide list (takes priority)
   clientVisible: boolean;
   dateField: string;
   defaultDatePreset: DatePreset;

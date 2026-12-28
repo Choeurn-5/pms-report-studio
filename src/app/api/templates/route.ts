@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAdminAuthorized } from "@/lib/admin-auth";
-import { DATASET_DEFINITIONS } from "@/lib/datasets";
+import { DATASET_DEFINITIONS, isTemplateVisibleForProperty } from "@/lib/datasets";
 import { readStore, writeStore } from "@/lib/storage";
 import type { ReportTemplate } from "@/types/pms";
 
@@ -9,15 +9,9 @@ export async function GET(req: NextRequest) {
   const propertyId = req.nextUrl.searchParams.get("propertyId");
   const clientOnly = req.nextUrl.searchParams.get("clientOnly") === "1";
 
-  let templates = store.templates;
-  if (clientOnly) {
-    templates = templates.filter((t) => t.clientVisible);
-  }
-  if (propertyId) {
-    templates = templates.filter(
-      (t) => t.propertyIds.length === 0 || t.propertyIds.includes(propertyId)
-    );
-  }
+  const templates = store.templates.filter((t) =>
+    isTemplateVisibleForProperty(t, propertyId, { clientOnly })
+  );
 
   return NextResponse.json({ templates });
 }
@@ -50,6 +44,9 @@ export async function POST(req: NextRequest) {
     category: body.category?.trim() || "Custom",
     dataset: body.dataset,
     propertyIds: Array.isArray(body.propertyIds) ? body.propertyIds : [],
+    hiddenPropertyIds: Array.isArray(body.hiddenPropertyIds)
+      ? Array.from(new Set(body.hiddenPropertyIds.filter((x) => typeof x === "string" && x.trim())))
+      : existing?.hiddenPropertyIds ?? [],
     clientVisible: body.clientVisible !== false,
     dateField: body.dateField || def.defaultDateField,
     defaultDatePreset: body.defaultDatePreset || "last_30_days",

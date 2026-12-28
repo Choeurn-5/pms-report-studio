@@ -7,6 +7,7 @@ import {
   ChevronDown,
   Database,
   Download,
+  ExternalLink,
   FileSpreadsheet,
   FileText,
   Filter,
@@ -45,6 +46,7 @@ import {
 import {
   buildDynamicDatasetDefinition,
   DATASET_DEFINITIONS,
+  isTemplateVisibleForProperty,
 } from "@/lib/datasets";
 import { resolveDatePreset, utcIsoToLocalHms } from "@/lib/dates";
 import {
@@ -115,6 +117,14 @@ function formatKpiValue(
   return new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(value);
 }
 
+const MULTI_TYPE_FIELDS = new Set([
+  "product_all_types",
+  "product_tags",
+  "account_group_1",
+  "account_group_2",
+  "account_group_3",
+]);
+
 const FACET_FIELDS: Record<DatasetKey, string[]> = {
   combined_ledger: [
     "entry_type",
@@ -141,6 +151,9 @@ const FACET_FIELDS: Record<DatasetKey, string[]> = {
   combined_shifts: ["shiftname", "staff_user", "active", "started_day"],
   combined_daily: ["date"],
   pos_checks: [
+    "product_all_types",
+    "account_group_1",
+    "account_group_2",
     "employee",
     "pos_point_name",
     "category_name",
@@ -185,10 +198,18 @@ const FACET_FIELDS: Record<DatasetKey, string[]> = {
     "staff_user",
   ],
   FullProductList: [
-    "category_name",
+    "product_all_types",
+    "account_group_1",
+    "account_group_2",
+    "account_group_3",
     "pos_point_name",
-    "account_code",
+    "category_name",
+    "sheet_sync_status",
     "product_enabled",
+    "has_toppings",
+    "tax_only_label",
+    "service_charge_label",
+    "account_code",
     "custom_product",
   ],
   chargesdb: [
@@ -274,6 +295,22 @@ export function ReportWorkspace({
     totalRawRows: number;
     truncated: boolean;
     fetchedAt: string;
+  } | null>(null);
+  const [sheetSyncMeta, setSheetSyncMeta] = useState<{
+    sheetConfigured: boolean;
+    sheetUrl?: string;
+    sheetError?: string;
+    mappedCount: number;
+    newCount: number;
+    autoSyncedCount: number;
+  } | null>(null);
+  const [syncingSheet, setSyncingSheet] = useState(false);
+  const [sheetSyncResult, setSheetSyncResult] = useState<{
+    ok?: boolean;
+    message?: string;
+    csvFallback?: string;
+    activationUrl?: string;
+    serviceAccountEmail?: string;
   } | null>(null);
 
   // Modals / Popovers
@@ -459,11 +496,10 @@ export function ReportWorkspace({
             ? (tplJson.templates ?? [])
             : mergeTemplates(
                 tplJson.templates ?? [],
-                loadBrowserTemplates().filter(
-                  (t) =>
-                    t.clientVisible &&
-                    (t.propertyIds.length === 0 ||
-                      t.propertyIds.includes(pickedProp.id))
+                loadBrowserTemplates().filter((t) =>
+                  isTemplateVisibleForProperty(t, pickedProp.id, {
+                    clientOnly: true,
+                  })
                 )
               );
           const decodedSharedTpl = decodeShareTemplate(initialEncodedReport);
@@ -548,9 +584,13 @@ export function ReportWorkspace({
           setSelectedPropertyId(pickedProp.id);
         }
 
+        const visibleForPicked = pickedProp
+          ? tpls.filter((t) => isTemplateVisibleForProperty(t, pickedProp.id))
+          : tpls;
         const pickedTpl =
           decodedSharedTpl ??
-          tpls.find((t) => t.id === initialTemplateId) ??
+          visibleForPicked.find((t) => t.id === initialTemplateId) ??
+          visibleForPicked[0] ??
           tpls[0];
         if (pickedTpl) {
           applyTemplateToWorkspace(pickedTpl, pickedProp?.timezone);
@@ -619,6 +659,8 @@ export function ReportWorkspace({
       }
       setRawRows(data.rows ?? []);
       setQueryError(null);
+      setSheetSyncMeta(data.sheetSync ?? null);
+      if (forceRefresh) setSheetSyncResult(null);
       setFetchMeta({
         pagesFetched: data.pagesFetched ?? 1,
         totalRawRows: data.totalRawRows ?? 0,
@@ -701,15 +743,28 @@ export function ReportWorkspace({
     for (const key of candidateKeys) {
       if (out.length >= 10) break;
       const counts = new Map<string, number>();
+      const splitMulti = MULTI_TYPE_FIELDS.has(key);
       for (const r of rowsWithCalc) {
         const raw = r[key];
         if (raw === null || raw === undefined) continue;
         const val =
           typeof raw === "boolean" ? (raw ? "Yes" : "No") : String(raw).trim();
         if (!val || val === "-" || val === "—") continue;
-        counts.set(val, (counts.get(val) ?? 0) + 1);
+        if (splitMulti) {
+          const seenInRow = new Set<string>();
+          for (const part of val.split(",")) {
+            const token = part.trim();
+            if (!token || token === "-" || token === "—") continue;
+            const norm = token.toLowerCase();
+            if (seenInRow.has(norm)) continue;
+            seenInRow.add(norm);
+            counts.set(token, (counts.get(token) ?? 0) + 1);
+          }
+        } else {
+          counts.set(val, (counts.get(val) ?? 0) + 1);
+        }
       }
-      if (counts.size > 0 && counts.size <= 120) {
+      if (counts.size > 0 && counts.size <= 160) {
         const label =
           columnAliases[key] ||
           datasetDef.fields.find((f) => f.key === key)?.label ||
@@ -718,7 +773,7 @@ export function ReportWorkspace({
         const values = Array.from(counts.entries())
           .map(([value, count]) => ({ value, count }))
           .sort((a, b) => b.count - a.count)
-          .slice(0, 60);
+          .slice(0, 80);
         out.push({ key, label, values });
       }
     }
@@ -733,6 +788,8 @@ export function ReportWorkspace({
 
     for (const [fKey, fVal] of Object.entries(facetValues)) {
       if (fVal) {
+        const targetLower = fVal.trim().toLowerCase();
+        const isMulti = MULTI_TYPE_FIELDS.has(fKey);
         current = current.filter((r) => {
           const raw = r[fKey];
           const normalized =
@@ -741,6 +798,11 @@ export function ReportWorkspace({
                 ? "Yes"
                 : "No"
               : String(raw ?? "").trim();
+          if (isMulti) {
+            return normalized
+              .split(",")
+              .some((part) => part.trim().toLowerCase() === targetLower);
+          }
           return normalized === fVal;
         });
       }
@@ -851,6 +913,40 @@ export function ReportWorkspace({
     }
   };
 
+  const handleSyncCatalogToSheet = async () => {
+    if (!selectedProperty) return;
+    setSyncingSheet(true);
+    setSheetSyncResult(null);
+    try {
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      const storedPass = sessionStorage.getItem("studio_admin_passcode");
+      if (storedPass) headers["x-admin-password"] = storedPass;
+
+      const res = await fetch("/api/properties/sync-sheet", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          propertyId: selectedProperty.id,
+          sealedToken: selectedProperty.sealedToken,
+        }),
+      });
+      const data = await res.json();
+      setSheetSyncResult(data);
+      if (data.ok) {
+        setToast(data.message || "Google Sheet synced!");
+        setTimeout(() => setToast(null), 3500);
+        await runQuery(true, true);
+      }
+    } catch (err) {
+      setSheetSyncResult({
+        ok: false,
+        message: err instanceof Error ? err.message : "Sync failed",
+      });
+    } finally {
+      setSyncingSheet(false);
+    }
+  };
+
   const handleSaveTemplate = async (meta: {
     mode: "update" | "create";
     name: string;
@@ -867,6 +963,8 @@ export function ReportWorkspace({
       category: meta.category,
       dataset,
       propertyIds: meta.propertyIds,
+      hiddenPropertyIds:
+        meta.mode === "update" && existing ? existing.hiddenPropertyIds ?? [] : [],
       clientVisible: meta.clientVisible,
       dateField,
       defaultDatePreset: datePreset,
@@ -1006,11 +1104,17 @@ export function ReportWorkspace({
   };
 
   const propertyTemplates = useMemo(() => {
-    if (!selectedProperty) return templates;
-    return templates.filter(
-      (t) => t.propertyIds.length === 0 || t.propertyIds.includes(selectedProperty.id)
+    if (!selectedProperty) {
+      return mode === "portal"
+        ? templates.filter((t) => t.clientVisible)
+        : templates;
+    }
+    return templates.filter((t) =>
+      isTemplateVisibleForProperty(t, selectedProperty.id, {
+        clientOnly: mode === "portal",
+      })
     );
-  }, [templates, selectedProperty]);
+  }, [templates, selectedProperty, mode]);
 
   const groupedTemplates = useMemo(() => {
     const order = [
@@ -1074,7 +1178,22 @@ export function ReportWorkspace({
           <select
             aria-label="Active property"
             value={selectedProperty?.id || ""}
-            onChange={(e) => setSelectedPropertyId(e.target.value)}
+            onChange={(e) => {
+              const nextId = e.target.value;
+              setSelectedPropertyId(nextId);
+              const nextProp = properties.find((p) => p.id === nextId);
+              if (!nextProp) return;
+              const visible = templates.filter((t) =>
+                isTemplateVisibleForProperty(t, nextProp.id)
+              );
+              if (
+                visible.length > 0 &&
+                selectedTemplateId &&
+                !visible.some((t) => t.id === selectedTemplateId)
+              ) {
+                applyTemplateToWorkspace(visible[0], nextProp.timezone);
+              }
+            }}
             className="bg-transparent text-xs font-medium text-[var(--text-primary)] focus:outline-none flex-1 md:flex-none md:max-w-[190px] min-w-0 truncate"
           >
             {properties.map((p) => (
@@ -1780,6 +1899,132 @@ export function ReportWorkspace({
               >
                 Retry
               </button>
+            </div>
+          )}
+
+          {/* Google Sheet Multi-Type Product Mapping Strip (when viewing FullProductList) */}
+          {dataset === "FullProductList" && mode === "studio" && (
+            <div className="no-print rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-xs space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <FileSpreadsheet className="h-4 w-4 text-emerald-500 shrink-0" />
+                  {sheetSyncMeta?.sheetConfigured ? (
+                    <>
+                      <span className="font-semibold text-[var(--text-primary)]">
+                        Google Sheet Connected
+                      </span>
+                      <span className="rounded-full bg-emerald-500/10 text-[var(--success)] px-2 py-0.5 text-[11px] font-medium">
+                        {sheetSyncMeta.mappedCount} mapped
+                      </span>
+                      {sheetSyncMeta.autoSyncedCount > 0 && (
+                        <span className="rounded-full bg-sky-500/10 text-[var(--accent)] px-2 py-0.5 text-[11px] font-medium">
+                          +{sheetSyncMeta.autoSyncedCount} new auto-added to Sheet
+                        </span>
+                      )}
+                      {sheetSyncMeta.newCount > 0 && (
+                        <span className="rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 px-2 py-0.5 text-[11px] font-semibold">
+                          {sheetSyncMeta.newCount} new POS item(s) not in Sheet yet
+                        </span>
+                      )}
+                      {sheetSyncMeta.sheetError && (
+                        <span className="text-[11px] text-[var(--danger)]">
+                          ({sheetSyncMeta.sheetError})
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <span className="text-[var(--text-secondary)]">
+                      Auto multi-type account groups active — link a{" "}
+                      <strong>Google Sheet URL</strong> in{" "}
+                      <Link href="/admin" className="text-[var(--accent)] underline">
+                        Admin → Edit Property
+                      </Link>{" "}
+                      to manage custom account codes externally.
+                    </span>
+                  )}
+                </div>
+
+                {sheetSyncMeta?.sheetConfigured && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {sheetSyncMeta.sheetUrl && (
+                      <a
+                        href={sheetSyncMeta.sheetUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="h-7 px-2.5 rounded-lg border border-[var(--border-strong)] hover:bg-[var(--bg-elevated)] inline-flex items-center gap-1 text-[11px] font-medium"
+                      >
+                        <ExternalLink className="h-3 w-3" /> Open Sheet
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void runQuery(true)}
+                      className="h-7 px-2.5 rounded-lg border border-[var(--border-strong)] hover:bg-[var(--bg-elevated)] inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer"
+                    >
+                      <RefreshCw className="h-3 w-3" /> Reload Sheet
+                    </button>
+                    <button
+                      type="button"
+                      disabled={syncingSheet}
+                      onClick={handleSyncCatalogToSheet}
+                      className="h-7 px-2.5 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] inline-flex items-center gap-1 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      {syncingSheet ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Sparkles className="h-3 w-3" />
+                      )}
+                      Sync New POS Items
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {sheetSyncResult && (
+                <div
+                  className={`rounded-lg px-3 py-2 text-[11px] flex flex-wrap items-center justify-between gap-2 ${
+                    sheetSyncResult.ok
+                      ? "bg-emerald-500/10 text-[var(--success)]"
+                      : "bg-amber-500/10 text-amber-800 dark:text-amber-200"
+                  }`}
+                >
+                  <div className="space-y-0.5 min-w-0">
+                    <div>{sheetSyncResult.message}</div>
+                    {sheetSyncResult.serviceAccountEmail && !sheetSyncResult.ok && (
+                      <div className="text-[10px] opacity-90">
+                        Share sheet as Editor with:{" "}
+                        <code className="font-mono">{sheetSyncResult.serviceAccountEmail}</code>
+                        {sheetSyncResult.activationUrl && (
+                          <>
+                            {" · "}
+                            <a
+                              href={sheetSyncResult.activationUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="underline font-semibold"
+                            >
+                              Enable Google Sheets API
+                            </a>
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  {sheetSyncResult.csvFallback && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await navigator.clipboard.writeText(sheetSyncResult.csvFallback!);
+                        setToast("Copied new POS rows (CSV) — paste directly into Google Sheets!");
+                        setTimeout(() => setToast(null), 3500);
+                      }}
+                      className="h-7 px-2.5 rounded border border-current font-semibold shrink-0 cursor-pointer"
+                    >
+                      Copy New Rows (CSV)
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           )}
 

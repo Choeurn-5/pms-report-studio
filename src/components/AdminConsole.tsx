@@ -12,9 +12,11 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  FileSpreadsheet,
   KeyRound,
   Loader2,
   Plus,
+  RefreshCw,
   Server,
   Share2,
   Trash2,
@@ -34,7 +36,7 @@ import {
   saveBrowserProperty,
   saveBrowserTemplate,
 } from "@/lib/client-store";
-import { RAW_DATASET_LIST } from "@/lib/datasets";
+import { isTemplateVisibleForProperty, RAW_DATASET_LIST } from "@/lib/datasets";
 import type {
   DatasetKey,
   PublicPropertyConfig,
@@ -58,6 +60,7 @@ interface PropertyDraft {
   enabled: boolean;
   enabledDatasets: DatasetKey[];
   notes: string;
+  productSheetUrl: string;
   textOverrides: Record<string, string>;
   hasPassword?: boolean;
   sealedToken?: string;
@@ -86,6 +89,7 @@ const EMPTY_DRAFT: PropertyDraft = {
   enabled: true,
   enabledDatasets: ALL_DATASETS,
   notes: "",
+  productSheetUrl: "",
   textOverrides: {},
 };
 
@@ -111,6 +115,14 @@ export function AdminConsole() {
   const [scannedItems, setScannedItems] = useState<ScannedGarbledItem[]>([]);
   const [manualOverrideKey, setManualOverrideKey] = useState("");
   const [manualOverrideVal, setManualOverrideVal] = useState("");
+  const [syncingSheet, setSyncingSheet] = useState(false);
+  const [sheetSyncStatus, setSheetSyncStatus] = useState<{
+    ok?: boolean;
+    message?: string;
+    serviceAccountEmail?: string;
+    activationUrl?: string;
+    csvFallback?: string;
+  } | null>(null);
   const [testResult, setTestResult] = useState<{
     ok: boolean;
     message: string;
@@ -119,6 +131,25 @@ export function AdminConsole() {
     Record<string, { loading: boolean; ok?: boolean; text?: string }>
   >({});
   const [sessionPasswords, setSessionPasswords] = useState<Record<string, string>>({});
+
+  // Per-property report visibility inside Edit Property modal
+  const [draftHiddenTemplateIds, setDraftHiddenTemplateIds] = useState<string[]>([]);
+
+  // Per-property report visibility modal inside Report Templates tab
+  const accessDialogRef = useRef<HTMLDialogElement>(null);
+  const [accessTemplate, setAccessTemplate] = useState<ReportTemplate | null>(null);
+  const [accessHiddenIds, setAccessHiddenIds] = useState<string[]>([]);
+  const [savingAccess, setSavingAccess] = useState(false);
+
+  useEffect(() => {
+    const dlg = accessDialogRef.current;
+    if (!dlg) return;
+    if (accessTemplate && !dlg.open) {
+      dlg.showModal();
+    } else if (!accessTemplate && dlg.open) {
+      dlg.close();
+    }
+  }, [accessTemplate]);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -195,7 +226,9 @@ export function AdminConsole() {
     setScannedItems([]);
     setManualOverrideKey("");
     setManualOverrideVal("");
+    setSheetSyncStatus(null);
     setTestResult(null);
+    setDraftHiddenTemplateIds([]);
     setModalOpen(true);
   };
 
@@ -214,15 +247,61 @@ export function AdminConsole() {
       enabled: p.enabled,
       enabledDatasets: p.enabledDatasets,
       notes: p.notes || "",
+      productSheetUrl: p.productSheetUrl || "",
       textOverrides: p.textOverrides || {},
       hasPassword: p.hasPassword,
       sealedToken: p.sealedToken,
     });
+    setDraftHiddenTemplateIds(
+      templates
+        .filter((t) => !isTemplateVisibleForProperty(t, p.id))
+        .map((t) => t.id)
+    );
     setScannedItems([]);
     setManualOverrideKey("");
     setManualOverrideVal("");
+    setSheetSyncStatus(null);
     setTestResult(null);
     setModalOpen(true);
+  };
+
+  const handleSyncPropertySheet = async () => {
+    if (!draft.id && !draft.sealedToken) {
+      setSheetSyncStatus({
+        ok: false,
+        message: "Save this property first before syncing POS products to Google Sheets.",
+      });
+      return;
+    }
+    if (!draft.productSheetUrl.trim()) {
+      setSheetSyncStatus({
+        ok: false,
+        message: "Paste a Google Sheet URL above first.",
+      });
+      return;
+    }
+    setSyncingSheet(true);
+    setSheetSyncStatus(null);
+    try {
+      const res = await fetch("/api/properties/sync-sheet", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({
+          propertyId: draft.id,
+          sealedToken: draft.sealedToken,
+          sheetUrlOverride: draft.productSheetUrl.trim(),
+        }),
+      });
+      const data = await res.json();
+      setSheetSyncStatus(data);
+    } catch (err) {
+      setSheetSyncStatus({
+        ok: false,
+        message: err instanceof Error ? err.message : "Failed to sync Google Sheet",
+      });
+    } finally {
+      setSyncingSheet(false);
+    }
   };
 
   const handleScanGarbled = async () => {
@@ -337,6 +416,51 @@ export function AdminConsole() {
         }
         return [...prev, savedProp];
       });
+
+      // Sync any per-property report visibility changes made inside Edit Property modal
+      const changedTemplates = templates.filter((t) => {
+        const wasVisible = isTemplateVisibleForProperty(t, savedProp.id);
+        const shouldHide = draftHiddenTemplateIds.includes(t.id);
+        return wasVisible === shouldHide;
+      });
+      if (changedTemplates.length > 0) {
+        const nextTemplates = [...templates];
+        for (const tpl of changedTemplates) {
+          const shouldHide = draftHiddenTemplateIds.includes(tpl.id);
+          const baseHidden = new Set(tpl.hiddenPropertyIds ?? []);
+          if (shouldHide) {
+            baseHidden.add(savedProp.id);
+          } else {
+            baseHidden.delete(savedProp.id);
+          }
+          // If template used a legacy whitelist and we're enabling this property, add it
+          const nextPropIds =
+            !shouldHide &&
+            tpl.propertyIds.length > 0 &&
+            !tpl.propertyIds.includes(savedProp.id)
+              ? [...tpl.propertyIds, savedProp.id]
+              : tpl.propertyIds;
+          const updatedTpl: ReportTemplate = {
+            ...tpl,
+            propertyIds: nextPropIds,
+            hiddenPropertyIds: Array.from(baseHidden),
+          };
+          const tRes = await fetch("/api/templates", {
+            method: "POST",
+            headers: authHeaders(),
+            body: JSON.stringify(updatedTpl),
+          });
+          if (tRes.ok) {
+            const tData = await tRes.json();
+            const savedTpl = (tData.template as ReportTemplate) || updatedTpl;
+            saveBrowserTemplate(savedTpl);
+            const tIdx = nextTemplates.findIndex((x) => x.id === savedTpl.id);
+            if (tIdx >= 0) nextTemplates[tIdx] = savedTpl;
+          }
+        }
+        setTemplates(nextTemplates);
+      }
+
       setModalOpen(false);
       showToast(`Saved property "${savedProp.name}"`);
     } catch (err) {
@@ -411,11 +535,53 @@ export function AdminConsole() {
       saveBrowserTemplate(saved);
       setTemplates((prev) => prev.map((t) => (t.id === saved.id ? saved : t)));
       showToast(
-        `${saved.name} is now ${saved.clientVisible ? "visible" : "hidden"} in Client Portal`
+        `${saved.name} is now ${saved.clientVisible ? "visible" : "hidden"} for all properties in Client Portal`
       );
     } else {
       const d = await res.json();
       setErrorBanner(d.error || "Update failed");
+    }
+  };
+
+  const openTemplateAccessModal = (tpl: ReportTemplate) => {
+    const hidden = properties
+      .filter((p) => !isTemplateVisibleForProperty(tpl, p.id))
+      .map((p) => p.id);
+    setAccessHiddenIds(hidden);
+    setAccessTemplate(tpl);
+  };
+
+  const handleSaveTemplateAccess = async () => {
+    if (!accessTemplate) return;
+    setSavingAccess(true);
+    setErrorBanner(null);
+    try {
+      const updated: ReportTemplate = {
+        ...accessTemplate,
+        propertyIds: [],
+        hiddenPropertyIds: accessHiddenIds,
+      };
+      const res = await fetch("/api/templates", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify(updated),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to update property access");
+      }
+      const saved = (data.template as ReportTemplate) || updated;
+      saveBrowserTemplate(saved);
+      setTemplates((prev) => prev.map((t) => (t.id === saved.id ? saved : t)));
+      const visibleCount = properties.length - accessHiddenIds.length;
+      setAccessTemplate(null);
+      showToast(
+        `"${saved.name}" visible to ${visibleCount}/${properties.length} hotel(s)`
+      );
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : "Update failed");
+    } finally {
+      setSavingAccess(false);
     }
   };
 
@@ -467,9 +633,8 @@ export function AdminConsole() {
 
   const copyTemplateLink = async (tpl: ReportTemplate) => {
     const targetProp =
-      tpl.propertyIds.length === 1
-        ? properties.find((p) => p.id === tpl.propertyIds[0])
-        : properties[0];
+      properties.find((p) => isTemplateVisibleForProperty(tpl, p.id)) ??
+      properties[0];
     const url = new URL(window.location.origin + "/portal");
     if (targetProp?.clientToken) {
       url.searchParams.set("c", targetProp.clientToken);
@@ -836,7 +1001,22 @@ export function AdminConsole() {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {templates.map((tpl) => (
+              {templates.map((tpl) => {
+                const visibleProps = properties.filter((p) =>
+                  isTemplateVisibleForProperty(tpl, p.id)
+                );
+                const hiddenProps = properties.filter(
+                  (p) => !isTemplateVisibleForProperty(tpl, p.id)
+                );
+                const badgeLabel =
+                  properties.length === 0
+                    ? "All Properties"
+                    : hiddenProps.length === 0
+                      ? "All Properties"
+                      : visibleProps.length === 0
+                        ? "Hidden (All Hotels)"
+                        : `${visibleProps.length}/${properties.length} Properties`;
+                return (
                 <div
                   key={tpl.id}
                   className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 flex flex-col justify-between gap-3"
@@ -846,16 +1026,29 @@ export function AdminConsole() {
                       <span className="rounded-md bg-[var(--accent-soft)] text-[var(--accent)] px-2 py-0.5 text-[10px] font-semibold">
                         {tpl.category} · {tpl.dataset}
                       </span>
-                      <span className="text-[11px] text-[var(--text-muted)]">
-                        {tpl.propertyIds.length === 0
-                          ? "All Properties"
-                          : `${tpl.propertyIds.length} Property(s)`}
-                      </span>
+                      <button
+                        type="button"
+                        onClick={() => openTemplateAccessModal(tpl)}
+                        title="Choose which properties can see or hide this report"
+                        className={`rounded-md border px-2 py-0.5 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                          hiddenProps.length > 0
+                            ? "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                            : "border-[var(--border-strong)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]"
+                        }`}
+                      >
+                        <Building2 className="h-3 w-3 shrink-0" />
+                        <span>{badgeLabel}</span>
+                      </button>
                     </div>
                     <h2 className="text-sm font-semibold">{tpl.name}</h2>
                     <p className="text-xs text-[var(--text-secondary)]">
                       {tpl.description || "Custom report template"}
                     </p>
+                    {hiddenProps.length > 0 && (
+                      <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                        Hidden for: {hiddenProps.map((p) => p.code || p.name).join(", ")}
+                      </p>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)] text-xs">
@@ -863,17 +1056,25 @@ export function AdminConsole() {
                       <button
                         type="button"
                         onClick={() => toggleTemplateVisibility(tpl)}
+                        title="Show or hide this report for ALL properties in Client Portal"
                         className="h-7 px-2.5 rounded-md border border-[var(--border-strong)] hover:bg-[var(--bg-elevated)] inline-flex items-center gap-1 cursor-pointer"
                       >
                         {tpl.clientVisible ? (
                           <>
-                            <Eye className="h-3 w-3 text-[var(--success)]" /> Client Visible
+                            <Eye className="h-3 w-3 text-[var(--success)]" /> Visible (All)
                           </>
                         ) : (
                           <>
-                            <EyeOff className="h-3 w-3 text-[var(--text-muted)]" /> Hidden
+                            <EyeOff className="h-3 w-3 text-[var(--text-muted)]" /> Hidden (All)
                           </>
                         )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openTemplateAccessModal(tpl)}
+                        className="h-7 px-2.5 rounded-md border border-[var(--border-strong)] hover:bg-[var(--bg-elevated)] inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Building2 className="h-3 w-3" /> Per Hotel
                       </button>
                       <button
                         type="button"
@@ -907,7 +1108,8 @@ export function AdminConsole() {
                     </Link>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         ) : tab === "schedules" ? (
@@ -1196,6 +1398,70 @@ export function AdminConsole() {
               </div>
             </div>
 
+            {templates.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-[var(--text-secondary)]">
+                    Visible Reports for This Property (
+                    {templates.length - draftHiddenTemplateIds.length}/{templates.length})
+                  </span>
+                  <div className="flex items-center gap-2 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setDraftHiddenTemplateIds([])}
+                      className="text-[var(--accent)] hover:underline cursor-pointer"
+                    >
+                      Show all
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDraftHiddenTemplateIds(templates.map((t) => t.id))
+                      }
+                      className="text-[var(--text-muted)] hover:underline cursor-pointer"
+                    >
+                      Hide all
+                    </button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {templates.map((tpl) => {
+                    const visible = !draftHiddenTemplateIds.includes(tpl.id);
+                    return (
+                      <label
+                        key={tpl.id}
+                        className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 cursor-pointer ${
+                          visible
+                            ? "border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                            : "border-amber-500/35 bg-amber-500/5 text-[var(--text-muted)]"
+                        }`}
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={visible}
+                            onChange={(e) =>
+                              setDraftHiddenTemplateIds((prev) =>
+                                e.target.checked
+                                  ? prev.filter((id) => id !== tpl.id)
+                                  : Array.from(new Set([...prev, tpl.id]))
+                              )
+                            }
+                          />
+                          <span className="truncate font-medium">{tpl.name}</span>
+                        </span>
+                        {!tpl.clientVisible && (
+                          <span className="text-[10px] rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 shrink-0">
+                            Global Hidden
+                          </span>
+                        )}
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             <label className="flex items-center gap-2 cursor-pointer pt-1">
               <input
                 type="checkbox"
@@ -1204,6 +1470,117 @@ export function AdminConsole() {
               />
               <span>Property Active</span>
             </label>
+
+            {/* Google Sheet Multi-Type Product Account Mapping */}
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60 p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-500" />
+                  <span className="font-semibold text-[var(--text-primary)]">
+                    Google Sheet Multi-Type Account Mapping
+                  </span>
+                </div>
+                {draft.productSheetUrl.trim() && (
+                  <div className="flex items-center gap-1.5">
+                    <a
+                      href={draft.productSheetUrl.trim()}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="h-7 px-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-[11px] font-medium inline-flex items-center gap-1"
+                    >
+                      <ExternalLink className="h-3 w-3" /> Open
+                    </a>
+                    <button
+                      type="button"
+                      disabled={syncingSheet}
+                      onClick={handleSyncPropertySheet}
+                      className="h-7 px-2.5 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    >
+                      {syncingSheet ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <RefreshCw className="h-3 w-3" />
+                      )}
+                      Sync New POS Products
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <label className="block space-y-1">
+                <span className="text-[11px] text-[var(--text-secondary)] block">
+                  Link a Google Sheet with columns <code>account_group_1</code>,{" "}
+                  <code>account_group_2</code>, <code>account_group_3</code>,{" "}
+                  <code>tags</code> so items like <em>Ice Latte</em> belong to{" "}
+                  <em>Beverage, Coffee, Drink</em> at the same time (stored as 1 URL in Firebase).
+                </span>
+                <input
+                  type="url"
+                  value={draft.productSheetUrl}
+                  onChange={(e) =>
+                    setDraft({ ...draft, productSheetUrl: e.target.value })
+                  }
+                  placeholder="https://docs.google.com/spreadsheets/d/.../edit?usp=sharing"
+                  className="w-full h-9 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 text-xs font-mono"
+                />
+              </label>
+
+              {sheetSyncStatus && (
+                <div
+                  className={`rounded-lg px-3 py-2 text-[11px] space-y-1.5 ${
+                    sheetSyncStatus.ok
+                      ? "bg-emerald-500/10 text-[var(--success)]"
+                      : "bg-amber-500/10 text-amber-800 dark:text-amber-200"
+                  }`}
+                >
+                  <div>{sheetSyncStatus.message}</div>
+                  {sheetSyncStatus.serviceAccountEmail && !sheetSyncStatus.ok && (
+                    <div className="flex flex-wrap items-center gap-2 text-[10px]">
+                      <span>
+                        Editor email:{" "}
+                        <code className="font-mono">
+                          {sheetSyncStatus.serviceAccountEmail}
+                        </code>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await navigator.clipboard.writeText(
+                            sheetSyncStatus.serviceAccountEmail!
+                          );
+                          showToast("Copied service account email");
+                        }}
+                        className="underline font-semibold cursor-pointer"
+                      >
+                        Copy Email
+                      </button>
+                      {sheetSyncStatus.activationUrl && (
+                        <a
+                          href={sheetSyncStatus.activationUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="underline font-semibold"
+                        >
+                          Enable Google Sheets API →
+                        </a>
+                      )}
+                    </div>
+                  )}
+                  {sheetSyncStatus.csvFallback && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await navigator.clipboard.writeText(sheetSyncStatus.csvFallback!);
+                        showToast("Copied new POS product rows (CSV)");
+                      }}
+                      className="h-7 px-2.5 rounded border border-current text-[11px] font-semibold cursor-pointer"
+                    >
+                      Copy New Rows (CSV)
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
 
             {/* Khmer / Garbled (???) Display Name Overrides */}
             <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60 p-3 space-y-2.5">
@@ -1395,6 +1772,141 @@ export function AdminConsole() {
             </div>
           </div>
         </form>
+      </dialog>
+
+      {/* Per-Property Report Visibility Modal */}
+      <dialog
+        ref={accessDialogRef}
+        onCancel={(e) => {
+          e.preventDefault();
+          setAccessTemplate(null);
+        }}
+        className="m-auto w-[min(94vw,460px)] rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] p-0 shadow-2xl backdrop:bg-black/60"
+      >
+        {accessTemplate && (
+          <div className="flex flex-col">
+            <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-[var(--border-subtle)]">
+              <div className="min-w-0">
+                <h2 className="text-sm font-semibold truncate">
+                  Report Access by Hotel
+                </h2>
+                <p className="text-xs text-[var(--text-secondary)] truncate mt-0.5">
+                  {accessTemplate.name}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close"
+                onClick={() => setAccessTemplate(null)}
+                className="p-1.5 rounded-lg hover:bg-[var(--bg-elevated)] cursor-pointer shrink-0"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="px-5 py-4 space-y-3 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[var(--text-secondary)]">
+                  Uncheck any hotel to hide this report for that property only.
+                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setAccessHiddenIds([])}
+                    className="text-[var(--accent)] hover:underline cursor-pointer"
+                  >
+                    Show all
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAccessHiddenIds(properties.map((p) => p.id))
+                    }
+                    className="text-[var(--text-muted)] hover:underline cursor-pointer"
+                  >
+                    Hide all
+                  </button>
+                </div>
+              </div>
+
+              {!accessTemplate.clientVisible && (
+                <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200">
+                  Note: This report is currently <strong>Hidden (All)</strong> globally in Client Portal. Turn on global visibility if you want checked hotels&apos; clients to see it.
+                </div>
+              )}
+
+              <div className="space-y-1.5 max-h-[50vh] overflow-y-auto pr-1">
+                {properties.length === 0 ? (
+                  <p className="text-[var(--text-muted)] py-4 text-center">
+                    No properties added yet.
+                  </p>
+                ) : (
+                  properties.map((p) => {
+                    const checked = !accessHiddenIds.includes(p.id);
+                    return (
+                      <label
+                        key={p.id}
+                        className={`flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5 cursor-pointer transition-colors ${
+                          checked
+                            ? "border-[var(--border-subtle)] bg-[var(--bg-canvas)]/50"
+                            : "border-amber-500/35 bg-amber-500/5"
+                        }`}
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) =>
+                              setAccessHiddenIds((prev) =>
+                                e.target.checked
+                                  ? prev.filter((id) => id !== p.id)
+                                  : Array.from(new Set([...prev, p.id]))
+                              )
+                            }
+                          />
+                          <span
+                            className="h-2.5 w-2.5 rounded-full shrink-0"
+                            style={{ backgroundColor: p.accentColor || "#0ea5e9" }}
+                          />
+                          <span className="truncate font-medium">
+                            {p.code} · {p.name}
+                          </span>
+                        </span>
+                        <span
+                          className={`text-[10px] font-semibold px-2 py-0.5 rounded-full shrink-0 ${
+                            checked
+                              ? "bg-emerald-500/10 text-[var(--success)]"
+                              : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                          }`}
+                        >
+                          {checked ? "Shown" : "Hidden"}
+                        </span>
+                      </label>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 px-5 py-3.5 border-t border-[var(--border-subtle)]">
+              <button
+                type="button"
+                onClick={() => setAccessTemplate(null)}
+                className="h-9 px-4 rounded-lg border border-[var(--border-strong)] text-xs font-medium cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={savingAccess}
+                onClick={handleSaveTemplateAccess}
+                className="h-9 px-4 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {savingAccess ? "Saving..." : "Save Access"}
+              </button>
+            </div>
+          </div>
+        )}
       </dialog>
     </AppShell>
   );

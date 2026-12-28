@@ -191,13 +191,29 @@ export const DATASET_DEFINITIONS: Record<DatasetKey, DatasetDefinition> = {
       { key: "pos_point_separate", label: "POS Separate", type: "boolean", defaultVisible: false, filterable: true },
       { key: "pos_point_json", label: "POS JSON", type: "string", defaultVisible: false },
       { key: "account_code", label: "Account Code", type: "string", defaultVisible: true, filterable: true, groupable: true },
+      { key: "account_group_1", label: "Account Group 1 (Dept)", type: "badge", defaultVisible: true, filterable: true, groupable: true },
+      { key: "account_group_2", label: "Account Group 2 (Type)", type: "badge", defaultVisible: true, filterable: true, groupable: true },
+      { key: "account_group_3", label: "Account Group 3 (Bucket)", type: "badge", defaultVisible: true, filterable: true, groupable: true },
+      { key: "product_tags", label: "Multi-Type Tags", type: "string", defaultVisible: false, filterable: true },
+      { key: "product_all_types", label: "Account / Product Types", type: "badge", defaultVisible: true, filterable: true, groupable: true },
+      { key: "sheet_sync_status", label: "Sheet Sync", type: "badge", defaultVisible: true, filterable: true, groupable: true },
       { key: "price_excluding_tax", label: "Price (Excl. Tax)", type: "currency", defaultVisible: true, aggregatable: true },
+      { key: "tax_only_label", label: "Tax", type: "badge", defaultVisible: true, filterable: true, groupable: true },
+      { key: "tax_only_rate", label: "Tax % (Excl. SVC)", type: "number", defaultVisible: false, aggregatable: true },
+      { key: "tax_only_amount", label: "Tax Amt", type: "currency", defaultVisible: true, aggregatable: true },
+      { key: "service_charge_label", label: "Service Charge", type: "badge", defaultVisible: true, filterable: true, groupable: true },
+      { key: "service_charge_rate", label: "Service Charge %", type: "number", defaultVisible: false, aggregatable: true },
+      { key: "service_charge_amount", label: "SVC Amt", type: "currency", defaultVisible: true, aggregatable: true },
       { key: "price_including_percentage_tax", label: "Price (Incl. Tax)", type: "currency", defaultVisible: true, aggregatable: true },
-      { key: "percentage_tax_rate", label: "Tax %", type: "number", defaultVisible: true, aggregatable: true },
+      { key: "percentage_tax_rate", label: "Total Tax + SVC %", type: "number", defaultVisible: true, aggregatable: true },
       { key: "tax_ids", label: "Tax IDs", type: "string", defaultVisible: false, filterable: true },
-      { key: "tax_names", label: "Tax Labels", type: "string", defaultVisible: false, filterable: true },
-      { key: "tax_values", label: "Tax Values", type: "string", defaultVisible: false, filterable: true },
-      { key: "tax_types", label: "Tax Types", type: "string", defaultVisible: false, filterable: true },
+      { key: "tax_names", label: "Tax Labels (Raw)", type: "string", defaultVisible: false, filterable: true },
+      { key: "tax_values", label: "Tax Values (Raw)", type: "string", defaultVisible: false, filterable: true },
+      { key: "tax_types", label: "Tax Types (Raw)", type: "string", defaultVisible: false, filterable: true },
+      { key: "toppings_summary", label: "Toppings", type: "string", defaultVisible: true, filterable: true },
+      { key: "toppings_groups", label: "Topping Groups", type: "string", defaultVisible: false, filterable: true, groupable: true },
+      { key: "toppings_count", label: "Toppings Count", type: "number", defaultVisible: false, aggregatable: true },
+      { key: "has_toppings", label: "Has Toppings", type: "boolean", defaultVisible: false, filterable: true, groupable: true },
       { key: "product_enabled", label: "Enabled", type: "boolean", defaultVisible: true, filterable: true, groupable: true },
       { key: "custom_product", label: "Custom Item", type: "boolean", defaultVisible: false, filterable: true, groupable: true },
       { key: "toppings", label: "Toppings JSON", type: "string", defaultVisible: false },
@@ -584,6 +600,11 @@ export const DATASET_DEFINITIONS: Record<DatasetKey, DatasetDefinition> = {
       { key: "product_id", label: "Product ID", type: "number", defaultVisible: false, filterable: true },
       { key: "product_code", label: "Product Code", type: "string", defaultVisible: false, filterable: true },
       { key: "product_name", label: "Product Name", type: "string", defaultVisible: false, filterable: true },
+      { key: "account_code", label: "PMS Account", type: "string", defaultVisible: false, filterable: true, groupable: true },
+      { key: "account_group_1", label: "Account Group 1 (Dept)", type: "badge", defaultVisible: false, filterable: true, groupable: true },
+      { key: "account_group_2", label: "Account Group 2 (Type)", type: "badge", defaultVisible: false, filterable: true, groupable: true },
+      { key: "account_group_3", label: "Account Group 3 (Bucket)", type: "badge", defaultVisible: false, filterable: true, groupable: true },
+      { key: "product_all_types", label: "Account / Product Types", type: "badge", defaultVisible: false, filterable: true, groupable: true },
       { key: "reservation_id", label: "Reservation ID", type: "number", defaultVisible: false, filterable: true },
     ],
   },
@@ -615,6 +636,10 @@ export const DATASET_DEFINITIONS: Record<DatasetKey, DatasetDefinition> = {
       { key: "payment_method", label: "Payment Method", type: "badge", defaultVisible: false, filterable: true, groupable: true },
       { key: "product", label: "Product / Item", type: "string", defaultVisible: false, filterable: true },
       { key: "category_name", label: "Category", type: "badge", defaultVisible: false, filterable: true, groupable: true },
+      { key: "account_group_1", label: "Account Group 1 (Dept)", type: "badge", defaultVisible: false, filterable: true, groupable: true },
+      { key: "account_group_2", label: "Account Group 2 (Type)", type: "badge", defaultVisible: false, filterable: true, groupable: true },
+      { key: "account_group_3", label: "Account Group 3 (Bucket)", type: "badge", defaultVisible: false, filterable: true, groupable: true },
+      { key: "product_all_types", label: "Account / Product Types", type: "badge", defaultVisible: false, filterable: true, groupable: true },
       { key: "qty", label: "Qty", type: "number", defaultVisible: false, aggregatable: true },
       { key: "amount", label: "Amount", type: "currency", defaultVisible: false, aggregatable: true },
       { key: "nights", label: "Nights", type: "number", defaultVisible: false, aggregatable: true },
@@ -1265,6 +1290,71 @@ export function normalizeDatasetRows(
         const happyHours = Array.isArray(posJson.happyHour)
           ? posJson.happyHour.length
           : 0;
+
+        // Parse InnGenius toppings JSON into clean readable summary, groups & count
+        const toppingsObj = safeParseJsonObj(d.toppings);
+        const rawToppings = Array.isArray(toppingsObj.toppings)
+          ? (toppingsObj.toppings as Record<string, unknown>[])
+          : [];
+        const toppingLabels: string[] = [];
+        const toppingGroupSet = new Set<string>();
+        for (const t of rawToppings) {
+          const tName = str(t.name);
+          if (!tName) continue;
+          const tPrice = num(t.price);
+          const tGroup = str(t.group);
+          if (tGroup && tGroup.toLowerCase() !== "default") {
+            toppingGroupSet.add(tGroup);
+          }
+          const prefix =
+            tGroup && tGroup.toLowerCase() !== "default" ? `${tGroup}: ` : "";
+          const priceSuffix = tPrice > 0 ? ` (+$${tPrice.toFixed(2)})` : "";
+          toppingLabels.push(`${prefix}${tName}${priceSuffix}`);
+        }
+        const toppingsSummary = toppingLabels.join(", ");
+        const toppingsGroups = Array.from(toppingGroupSet).join(", ");
+        const toppingsCount = rawToppings.length;
+
+        // Split tax_names / tax_values / tax_types into Tax vs Service Charge
+        const priceEx = Number(num(d.price_excluding_tax).toFixed(2));
+        const rawTaxNames = str(d.tax_names)
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const rawTaxValues = str(d.tax_values)
+          .split(",")
+          .map((s) => s.trim());
+        const rawTaxTypes = str(d.tax_types)
+          .split(",")
+          .map((s) => s.trim());
+
+        let taxOnlyRate = 0;
+        let taxOnlyAmt = 0;
+        const taxOnlyParts: string[] = [];
+        let svcRate = 0;
+        let svcAmt = 0;
+        const svcParts: string[] = [];
+
+        for (let i = 0; i < rawTaxNames.length; i++) {
+          const label = rawTaxNames[i];
+          const val = num(rawTaxValues[i]);
+          const isFixed = rawTaxTypes[i] === "1";
+          const isSvc = /service|svc/i.test(label);
+          const partLabel = isFixed
+            ? `${label} ($${val.toFixed(2)})`
+            : `${label} (${Number(val.toFixed(2))}%)`;
+          const partAmt = isFixed ? val : (priceEx * val) / 100;
+          if (isSvc) {
+            if (!isFixed) svcRate += val;
+            svcAmt += partAmt;
+            svcParts.push(partLabel);
+          } else {
+            if (!isFixed) taxOnlyRate += val;
+            taxOnlyAmt += partAmt;
+            taxOnlyParts.push(partLabel);
+          }
+        }
+
         return withExtraRawFields(d, {
           product_id: num(d.product_id),
           product_code: str(d.product_code),
@@ -1283,7 +1373,13 @@ export function normalizeDatasetRows(
           pos_point_separate: Boolean(d.pos_point_separate),
           pos_point_json: str(d.pos_point_json),
           account_code: str(d.account_code),
-          price_excluding_tax: Number(num(d.price_excluding_tax).toFixed(2)),
+          price_excluding_tax: priceEx,
+          tax_only_label: taxOnlyParts.join(", ") || "None",
+          tax_only_rate: Number(taxOnlyRate.toFixed(2)),
+          tax_only_amount: Number(taxOnlyAmt.toFixed(2)),
+          service_charge_label: svcParts.join(", ") || "None",
+          service_charge_rate: Number(svcRate.toFixed(2)),
+          service_charge_amount: Number(svcAmt.toFixed(2)),
           price_including_percentage_tax: Number(
             num(d.price_including_percentage_tax).toFixed(2)
           ),
@@ -1292,6 +1388,10 @@ export function normalizeDatasetRows(
           tax_names: str(d.tax_names),
           tax_values: str(d.tax_values),
           tax_types: str(d.tax_types),
+          toppings_summary: toppingsSummary,
+          toppings_groups: toppingsGroups,
+          toppings_count: toppingsCount,
+          has_toppings: toppingsCount > 0,
           product_enabled: Boolean(d.product_enabled),
           custom_product: Boolean(d.custom_product),
           toppings: str(d.toppings),
@@ -1542,6 +1642,11 @@ export function buildCombinedLedgerRows(input: {
       product_item_type: "",
       product_service_type: "",
       product_service_categories: "",
+      account_group_1: "",
+      account_group_2: "",
+      account_group_3: "",
+      product_tags: "",
+      product_all_types: "",
       pos_ticket_print_size: "",
       pos_use_payment_gateway: false,
       pos_happy_hour_count: 0,
@@ -1683,6 +1788,11 @@ export function buildCombinedLedgerRows(input: {
       product_item_type: String(prod?.product_item_type || ""),
       product_service_type: String(prod?.product_service_type || ""),
       product_service_categories: String(prod?.product_service_categories || ""),
+      account_group_1: String(prod?.account_group_1 || ""),
+      account_group_2: String(prod?.account_group_2 || ""),
+      account_group_3: String(prod?.account_group_3 || ""),
+      product_tags: String(prod?.product_tags || ""),
+      product_all_types: String(prod?.product_all_types || ""),
       pos_ticket_print_size: String(prod?.pos_ticket_print_size || ""),
       pos_use_payment_gateway: prod ? Boolean(prod.pos_use_payment_gateway) : false,
       pos_happy_hour_count: prod ? Number(prod.pos_happy_hour_count ?? 0) : 0,
@@ -2734,9 +2844,23 @@ export function buildNightAuditRows(input: {
   let roomChargesPosted = 0;
   let posChargesPosted = 0;
   let addonChargesPosted = 0;
+  let otherChargesPosted = 0;
   let taxChargesPosted = 0;
 
   const itemSalesMap = new Map<
+    string,
+    {
+      product: string;
+      category: string;
+      qty: number;
+      amount: number;
+      g1: string;
+      g2: string;
+      g3: string;
+      allTypes: string;
+    }
+  >();
+  const extraChargesMap = new Map<
     string,
     { product: string; category: string; qty: number; amount: number }
   >();
@@ -2745,7 +2869,8 @@ export function buildNightAuditRows(input: {
     const cd = extractYmd(c.chargedate) || "";
     if (!cd || cd < periodStart || cd > periodEnd) continue;
     const amt = Number(c.amount ?? 0);
-    const tc = String(c.typeofcharge ?? "").toLowerCase();
+    const tcRaw = String(c.typeofcharge ?? "").trim();
+    const tc = tcRaw.toLowerCase();
 
     if (tc.includes("tax")) {
       taxChargesPosted += amt;
@@ -2762,6 +2887,10 @@ export function buildNightAuditRows(input: {
         category: cat,
         qty: 0,
         amount: 0,
+        g1: String(matched?.account_group_1 ?? ""),
+        g2: String(matched?.account_group_2 ?? ""),
+        g3: String(matched?.account_group_3 ?? ""),
+        allTypes: String(matched?.product_all_types ?? ""),
       };
       cur.qty += qty;
       cur.amount += amt;
@@ -2769,16 +2898,35 @@ export function buildNightAuditRows(input: {
     } else if (tc === "addons" || tc.includes("addon")) {
       addonChargesPosted += amt;
       const prod = String(c.product ?? "").trim() || "Add-on";
+      const cat = "Add-on";
+      const key = `${prod.toLowerCase()}|${cat.toLowerCase()}`;
       const qty = Number(c.qty ?? 0) || (amt !== 0 ? 1 : 0);
-      const cur = itemSalesMap.get(prod) ?? {
+      const cur = extraChargesMap.get(key) ?? {
         product: prod,
-        category: "Add-ons",
+        category: cat,
         qty: 0,
         amount: 0,
       };
       cur.qty += qty;
       cur.amount += amt;
-      itemSalesMap.set(prod, cur);
+      extraChargesMap.set(key, cur);
+    } else {
+      otherChargesPosted += amt;
+      const prod = String(c.product ?? "").trim() || tcRaw || "Extra Charge";
+      const cat = tcRaw
+        ? tcRaw.charAt(0).toUpperCase() + tcRaw.slice(1)
+        : "Other Charge";
+      const key = `${prod.toLowerCase()}|${cat.toLowerCase()}`;
+      const qty = Number(c.qty ?? 0) || (amt !== 0 ? 1 : 0);
+      const cur = extraChargesMap.get(key) ?? {
+        product: prod,
+        category: cat,
+        qty: 0,
+        amount: 0,
+      };
+      cur.qty += qty;
+      cur.amount += amt;
+      extraChargesMap.set(key, cur);
     }
   }
 
@@ -2827,6 +2975,7 @@ export function buildNightAuditRows(input: {
       roomChargesPosted +
       posChargesPosted +
       addonChargesPosted +
+      otherChargesPosted +
       taxChargesPosted
     ).toFixed(2)
   );
@@ -2927,6 +3076,7 @@ export function buildNightAuditRows(input: {
     { label: "RENT", amount: Number(roomChargesPosted.toFixed(2)) },
     { label: "POS / F&B", amount: Number(posChargesPosted.toFixed(2)) },
     { label: "Add-ons & Adj.", amount: Number(addonChargesPosted.toFixed(2)) },
+    { label: "Extra / Other Charges", amount: Number(otherChargesPosted.toFixed(2)) },
     { label: "Tax & Service", amount: Number(taxChargesPosted.toFixed(2)) },
   ];
   for (const ds of dailyStats) {
@@ -3016,7 +3166,7 @@ export function buildNightAuditRows(input: {
     });
   }
 
-  // 3. Item Sales rows
+  // 3. Item Sales rows (POS / F&B only)
   const sortedItems = Array.from(itemSalesMap.values()).sort(
     (a, b) => b.amount - a.amount
   );
@@ -3040,8 +3190,44 @@ export function buildNightAuditRows(input: {
       payment_method: "",
       product: it.product,
       category_name: it.category,
+      account_group_1: it.g1,
+      account_group_2: it.g2,
+      account_group_3: it.g3,
+      product_all_types: it.allTypes,
       qty: Number(it.qty.toFixed(2)),
       amount: Number(it.amount.toFixed(2)),
+      nights: 0,
+      reservation_id: 0,
+      state_label: "",
+    });
+  }
+
+  // 3b. Extra Charge rows (Add-ons & all other non-POS, non-Room, non-Tax charges)
+  const sortedExtras = Array.from(extraChargesMap.values()).sort(
+    (a, b) => b.amount - a.amount
+  );
+  for (const ex of sortedExtras) {
+    rows.push({
+      ...metaStamp,
+      section: "Extra Charge",
+      stat_label: ex.product,
+      firstname: "",
+      lastname: "",
+      roomtype: "",
+      id_type: "",
+      id_no: "",
+      roomno: "",
+      total_amount: Number(ex.amount.toFixed(2)),
+      rate: ex.qty > 0 ? Number((ex.amount / ex.qty).toFixed(2)) : 0,
+      occupancy: 0,
+      cindate: periodStart,
+      coutdate: periodEnd,
+      source: "",
+      payment_method: "",
+      product: ex.product,
+      category_name: ex.category,
+      qty: Number(ex.qty.toFixed(2)),
+      amount: Number(ex.amount.toFixed(2)),
       nights: 0,
       reservation_id: 0,
       state_label: "",
@@ -3441,6 +3627,70 @@ export const DEFAULT_REPORT_TEMPLATES: ReportTemplate[] = [
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
   },
+  {
+    id: "tpl-pos-product-catalog",
+    name: "POS Product Catalog (All Items)",
+    description:
+      "Complete live POS product menu for each property — showing outlet, category, code, product, multi-type account groups (synced with Google Sheets), price (excl. & incl. tax), toppings, tax, and service charge.",
+    category: "Sales & POS",
+    dataset: "FullProductList",
+    propertyIds: [],
+    clientVisible: true,
+    dateField: "modified_day",
+    defaultDatePreset: "all",
+    visibleColumns: [
+      "pos_point_name",
+      "category_name",
+      "product_code",
+      "product_name",
+      "account_code",
+      "account_group_1",
+      "account_group_2",
+      "account_group_3",
+      "product_all_types",
+      "price_excluding_tax",
+      "tax_only_label",
+      "tax_only_amount",
+      "service_charge_label",
+      "service_charge_amount",
+      "price_including_percentage_tax",
+      "toppings_summary",
+      "sheet_sync_status",
+      "product_enabled",
+    ],
+    columnAliases: {},
+    quickFilterFields: [
+      "product_all_types",
+      "account_group_1",
+      "account_group_2",
+      "account_group_3",
+      "pos_point_name",
+      "category_name",
+      "account_code",
+      "sheet_sync_status",
+      "product_enabled",
+      "has_toppings",
+    ],
+    calculatedFields: [],
+    filters: [],
+    filterLogic: "AND",
+    groupBy: null,
+    sortBy: { field: "pos_point_name", desc: false },
+    chart: {
+      type: "bar",
+      xField: "category_name",
+      yField: "price_including_percentage_tax",
+      aggregation: "count",
+    },
+    kpis: [
+      { id: "p1", label: "Total Products", field: "product_id", aggregation: "distinct", format: "number" },
+      { id: "p2", label: "POS Outlets", field: "pos_point_name", aggregation: "distinct", format: "number" },
+      { id: "p3", label: "Categories", field: "category_name", aggregation: "distinct", format: "number" },
+      { id: "p4", label: "Avg Price (Incl. Tax)", field: "price_including_percentage_tax", aggregation: "avg", format: "currency" },
+    ],
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  },
 ];
 
 const LEGACY_STATIC_IDS = new Set([
@@ -3450,6 +3700,25 @@ const LEGACY_STATIC_IDS = new Set([
   "tpl-product-catalog",
   "tpl-shift-log",
 ]);
+
+export function isTemplateVisibleForProperty(
+  tpl: Pick<ReportTemplate, "clientVisible" | "propertyIds" | "hiddenPropertyIds">,
+  propertyId?: string | null,
+  options?: { clientOnly?: boolean }
+): boolean {
+  if (options?.clientOnly && !tpl.clientVisible) return false;
+  if (!propertyId) return true;
+  if (
+    Array.isArray(tpl.hiddenPropertyIds) &&
+    tpl.hiddenPropertyIds.includes(propertyId)
+  ) {
+    return false;
+  }
+  if (Array.isArray(tpl.propertyIds) && tpl.propertyIds.length > 0) {
+    return tpl.propertyIds.includes(propertyId);
+  }
+  return true;
+}
 
 export function isLegacyRemovedTemplateId(id: string): boolean {
   return (

@@ -242,6 +242,7 @@ export function buildServerReportPackage(input: {
     const cashier = rows.filter((r) => r.section === "Cashier");
     const deposits = rows.filter((r) => r.section === "Deposit");
     const itemSales = rows.filter((r) => r.section === "Item Sale");
+    const extraCharges = rows.filter((r) => r.section === "Extra Charge");
     const inHouse = rows.filter((r) => r.section === "In-House Guest");
     const nextArr = rows.filter((r) => r.section === "Next Day Arrival");
     const nextDep = rows.filter((r) => r.section === "Next Day Departure");
@@ -255,11 +256,15 @@ export function buildServerReportPackage(input: {
     const cap = Number(first.room_capacity ?? 0);
     const roomXNights = Number(first.room_nights_cap ?? 0);
 
+    const extraChargesTotalAmt = extraCharges.reduce((s, r) => s + Number(r.amount ?? 0), 0);
     metrics.push(
       { label: "In House", value: String(first.in_house_count ?? inHouse.length) },
       { label: "Arrivals / Departures", value: `${first.arrivals_count ?? 0} / ${first.departures_count ?? 0}` },
       { label: "Total Revenue", value: `${sym}${fmtMoney(revenue)}` },
       { label: "Room Charges", value: `${sym}${fmtMoney(roomCharges)}` },
+      ...(extraChargesTotalAmt !== 0
+        ? [{ label: "Extra Charges", value: `${sym}${fmtMoney(extraChargesTotalAmt)}` }]
+        : []),
       { label: "ADR / REVPAR", value: `${sym}${fmtMoney(adr)} / ${sym}${fmtMoney(revpar)}` },
       { label: "New Reservations", value: `${first.new_res_count ?? newRes.length} (${sym}${fmtMoney(Number(first.new_res_rev ?? 0))})` }
     );
@@ -350,18 +355,84 @@ export function buildServerReportPackage(input: {
       bodyStyles: { fontSize: 7.5 },
     });
 
-    if (itemSales.length > 0) {
+    // Item Sales (POS / F&B)
+    {
       const itAmt = itemSales.reduce((s, r) => s + Number(r.amount ?? 0), 0);
       const itQty = itemSales.reduce((s, r) => s + Number(r.qty ?? 0), 0);
       autoTable(doc, {
         startY: (lastDoc.lastAutoTable?.finalY ?? 360) + 14,
         margin: { left: margin, right: margin },
-        head: [["Item Sales", "Category", "Qty", "Amount"]],
-        body: [
-          ...itemSales.map((it) => [String(it.product ?? ""), String(it.category_name ?? ""), String(it.qty ?? 0), fmtMoney(Number(it.amount ?? 0))]),
-          ["TOTAL", "", String(itQty), fmtMoney(itAmt)],
-        ],
+        head: [["Item Sales (POS)", "Category", "Qty", "Amount"]],
+        body:
+          itemSales.length === 0
+            ? [
+                [
+                  {
+                    content: "No POS item sales posted for this period",
+                    colSpan: 4,
+                    styles: { halign: "center" as const, textColor: [100, 116, 139] as [number, number, number] },
+                  },
+                ],
+              ]
+            : [
+                ...itemSales.map((it) => [
+                  String(it.product ?? ""),
+                  String(it.category_name ?? ""),
+                  { content: String(it.qty ?? 0), styles: { halign: "right" as const } },
+                  { content: fmtMoney(Number(it.amount ?? 0)), styles: { halign: "right" as const } },
+                ]),
+                [
+                  { content: "Total Item Sales", colSpan: 2, styles: { fontStyle: "bold" as const, fillColor: [241, 245, 249] as [number, number, number] } },
+                  { content: String(itQty), styles: { fontStyle: "bold" as const, halign: "right" as const, fillColor: [241, 245, 249] as [number, number, number] } },
+                  { content: fmtMoney(itAmt), styles: { fontStyle: "bold" as const, halign: "right" as const, fillColor: [241, 245, 249] as [number, number, number] } },
+                ],
+              ],
+        columnStyles: {
+          2: { halign: "right" },
+          3: { halign: "right" },
+        },
         headStyles: { fillColor: [226, 232, 240], textColor: [15, 23, 42], fontSize: 8 },
+        bodyStyles: { fontSize: 7.5 },
+      });
+    }
+
+    // Extra Charge (Add-ons & Other Non-POS Charges)
+    {
+      const exAmt = extraCharges.reduce((s, r) => s + Number(r.amount ?? 0), 0);
+      const exQty = extraCharges.reduce((s, r) => s + Number(r.qty ?? 0), 0);
+      autoTable(doc, {
+        startY: (lastDoc.lastAutoTable?.finalY ?? 420) + 14,
+        margin: { left: margin, right: margin },
+        head: [["Extra Charge", "Category / Type", "Qty", "Amount"]],
+        body:
+          extraCharges.length === 0
+            ? [
+                [
+                  {
+                    content: "No extra charges or add-ons posted for this period",
+                    colSpan: 4,
+                    styles: { halign: "center" as const, textColor: [100, 116, 139] as [number, number, number] },
+                  },
+                ],
+              ]
+            : [
+                ...extraCharges.map((ex) => [
+                  String(ex.product ?? ""),
+                  String(ex.category_name ?? ""),
+                  { content: String(ex.qty ?? 0), styles: { halign: "right" as const } },
+                  { content: fmtMoney(Number(ex.amount ?? 0)), styles: { halign: "right" as const } },
+                ]),
+                [
+                  { content: "Total Extra Charges", colSpan: 2, styles: { fontStyle: "bold" as const, fillColor: [254, 243, 199] as [number, number, number] } },
+                  { content: String(exQty), styles: { fontStyle: "bold" as const, halign: "right" as const, fillColor: [254, 243, 199] as [number, number, number] } },
+                  { content: fmtMoney(exAmt), styles: { fontStyle: "bold" as const, halign: "right" as const, fillColor: [254, 243, 199] as [number, number, number] } },
+                ],
+              ],
+        columnStyles: {
+          2: { halign: "right" },
+          3: { halign: "right" },
+        },
+        headStyles: { fillColor: [254, 243, 199], textColor: [15, 23, 42], fontSize: 8 },
         bodyStyles: { fontSize: 7.5 },
       });
     }

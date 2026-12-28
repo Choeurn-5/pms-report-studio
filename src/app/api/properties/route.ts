@@ -166,6 +166,10 @@ export async function POST(req: NextRequest) {
         ? body.enabledDatasets
         : ALL_DATASETS,
     notes: body.notes?.trim() || "",
+    productSheetUrl:
+      body.productSheetUrl !== undefined
+        ? body.productSheetUrl.trim()
+        : existing?.productSheetUrl || "",
     textOverrides:
       body.textOverrides !== undefined
         ? sanitizeOverrides(body.textOverrides)
