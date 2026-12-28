@@ -274,7 +274,6 @@ export function ReportWorkspace({
   const [draftFilterField, setDraftFilterField] = useState<string>("");
   const [draftFilterOp, setDraftFilterOp] = useState<FilterOperator>("contains");
   const [draftFilterVal, setDraftFilterVal] = useState<string>("");
-  const [maxPages, setMaxPages] = useState<number>(12);
   const [showCharts, setShowCharts] = useState(false);
   const [liveSync, setLiveSync] = useState(true);
   const [posTableMode, setPosTableMode] = useState(false);
@@ -643,7 +642,7 @@ export function ReportWorkspace({
           startDate: startDate || undefined,
           endDate: endDate || undefined,
           dateField,
-          maxPages,
+          maxPages: 12,
           forceRefresh,
         }),
       });
@@ -671,7 +670,7 @@ export function ReportWorkspace({
         setQueryLoading(false);
       }
     }
-  }, [selectedProperty, mode, initialClientToken, dataset, startDate, endDate, dateField, maxPages]);
+  }, [selectedProperty, mode, initialClientToken, dataset, startDate, endDate, dateField]);
 
   useEffect(() => {
     if (bootLoading || !selectedProperty) return;
@@ -1312,7 +1311,13 @@ export function ReportWorkspace({
                 </h1>
               </div>
 
-              <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full lg:w-auto">
+              <div
+                className={`${
+                  mode === "studio"
+                    ? "grid grid-cols-2"
+                    : "flex items-center justify-end"
+                } sm:flex sm:flex-wrap items-center gap-2 w-full lg:w-auto`}
+              >
                 {mode === "studio" && (
                   <button
                     type="button"
@@ -1436,7 +1441,7 @@ export function ReportWorkspace({
                 </div>
 
                 {mode === "studio" ? (
-                  <div className="col-span-2 grid grid-cols-3 gap-2 sm:contents">
+                  <div className="col-span-2 grid grid-cols-[1fr_1fr_auto] gap-2 sm:contents">
                     <button
                       type="button"
                       onClick={() => setSaveOpen(true)}
@@ -1462,13 +1467,13 @@ export function ReportWorkspace({
                       type="button"
                       onClick={() => void runQuery(true)}
                       disabled={queryLoading}
+                      title="Refresh live data"
                       aria-label="Refresh live PMS data"
-                      className="sm:order-4 justify-center h-9 px-2.5 sm:px-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
+                      className="sm:order-4 justify-center h-9 w-9 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-xs font-medium inline-flex items-center shrink-0 cursor-pointer disabled:opacity-50"
                     >
                       <RefreshCw
                         className={`h-3.5 w-3.5 shrink-0 ${queryLoading ? "animate-spin" : ""}`}
                       />
-                      <span>Refresh</span>
                     </button>
                   </div>
                 ) : (
@@ -1476,13 +1481,13 @@ export function ReportWorkspace({
                     type="button"
                     onClick={() => void runQuery(true)}
                     disabled={queryLoading}
+                    title="Refresh live data"
                     aria-label="Refresh live PMS data"
-                    className="sm:order-4 justify-center h-10 sm:h-9 px-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
+                    className="sm:order-4 justify-center h-10 w-10 sm:h-9 sm:w-9 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-xs font-medium inline-flex items-center shrink-0 cursor-pointer disabled:opacity-50"
                   >
                     <RefreshCw
-                      className={`h-3.5 w-3.5 shrink-0 ${queryLoading ? "animate-spin" : ""}`}
+                      className={`h-4 w-4 sm:h-3.5 sm:w-3.5 shrink-0 ${queryLoading ? "animate-spin" : ""}`}
                     />
-                    <span>Refresh</span>
                   </button>
                 )}
               </div>
@@ -1656,16 +1661,13 @@ export function ReportWorkspace({
             {/* Filter Bar (always streamlined on POS Check Detail; collapsible on other reports) */}
             {(filtersPanelOpen || dataset === "pos_checks") && (
               <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/75 p-3 sm:p-3.5 space-y-3">
-                {/* Row 1: Date Range + Fetch Depth + Reset */}
+                {/* Row 1: Date Range + Reset */}
                 <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2.5">
                   <DateRangePicker
                     preset={datePreset}
                     startDate={startDate}
                     endDate={endDate}
-                    dateField={dateField}
-                    dateFields={datasetDef.dateFields}
                     timeZone={selectedProperty?.timezone}
-                    onDateFieldChange={(nextField) => setDateField(nextField)}
                     onChange={(next) => {
                       setDatePreset(next.preset);
                       setStartDate(next.startDate);
@@ -1673,42 +1675,23 @@ export function ReportWorkspace({
                     }}
                   />
 
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div className="flex items-center gap-1.5 text-xs">
-                      <span className="text-[var(--text-muted)] shrink-0">
-                        Fetch Depth:
-                      </span>
-                      <select
-                        aria-label="Maximum API pages to fetch"
-                        value={maxPages}
-                        onChange={(e) => setMaxPages(Number(e.target.value))}
-                        className="h-9 sm:h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 text-xs"
-                      >
-                        <option value={5}>Fast (5 pages)</option>
-                        <option value={12}>Standard (12 pages)</option>
-                        <option value={20}>Deep (20 pages)</option>
-                        <option value={30}>Max (30 pages)</option>
-                      </select>
-                    </div>
-
-                    {(activeFacetEntries.length > 0 ||
-                      quickRules.length > 0 ||
-                      searchQuery.trim().length > 0) && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSearchQuery("");
-                          setFacetValues({});
-                          setQuickRules([]);
-                          setDraftFilterVal("");
-                        }}
-                        className="h-9 sm:h-8 px-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-xs font-medium text-[var(--text-secondary)] inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <RotateCcw className="h-3 w-3" />
-                        <span>Reset Filters</span>
-                      </button>
-                    )}
-                  </div>
+                  {(activeFacetEntries.length > 0 ||
+                    quickRules.length > 0 ||
+                    searchQuery.trim().length > 0) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery("");
+                        setFacetValues({});
+                        setQuickRules([]);
+                        setDraftFilterVal("");
+                      }}
+                      className="h-9 sm:h-8 px-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-xs font-medium text-[var(--text-secondary)] inline-flex items-center gap-1 cursor-pointer self-start xl:self-auto"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      <span>Reset Filters</span>
+                    </button>
+                  )}
                 </div>
 
                 {/* Row 2: Quick Search + Category Facet Dropdowns */}

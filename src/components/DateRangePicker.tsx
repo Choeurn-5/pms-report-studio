@@ -69,24 +69,18 @@ export function DateRangePicker({
   preset,
   startDate,
   endDate,
-  dateField,
-  dateFields,
   timeZone,
   onChange,
-  onDateFieldChange,
 }: {
   preset: DatePreset;
   startDate: string;
   endDate: string;
-  dateField: string;
-  dateFields: { key: string; label: string }[];
   timeZone?: string;
   onChange: (next: {
     preset: DatePreset;
     startDate: string;
     endDate: string;
   }) => void;
-  onDateFieldChange?: (field: string) => void;
 }) {
   const todayYmd = useMemo(() => getTodayYmd(timeZone), [timeZone]);
   const [open, setOpen] = useState(false);
@@ -233,24 +227,6 @@ export function DateRangePicker({
       ref={containerRef}
       className="relative flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 w-full sm:w-auto"
     >
-      {dateFields.length > 1 && onDateFieldChange && (
-        <label className="inline-flex items-center gap-1.5 text-xs text-[var(--text-secondary)] w-full sm:w-auto">
-          <span className="sr-only">Date field</span>
-          <select
-            aria-label="Date field to filter"
-            value={dateField}
-            onChange={(e) => onDateFieldChange(e.target.value)}
-            className="w-full sm:w-auto h-9 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-primary)]"
-          >
-            {dateFields.map((df) => (
-              <option key={df.key} value={df.key}>
-                By: {df.label}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-
       {/* Compact Today Quick Button */}
       <button
         type="button"
