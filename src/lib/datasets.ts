@@ -3581,13 +3581,13 @@ export function buildRevenueAnalysisRows(input: {
     const resId = Number(r.id) || 0;
     if (resId > 0) resById.set(resId, r);
 
-    // Strictly exclude Cancelled (5), No-Show (4), and Blocked/OOO (3) from room inventory and report
-    if (isInactiveResState(r)) continue;
-
+    const inactive = isInactiveResState(r);
     const rt = String(r.roomtype ?? "").trim() || "Standard";
     const rm = String(r.roomno ?? "").trim();
     if (isHiddenRoomType(rt, rm, input.hiddenRoomTypes)) continue;
 
+    // Include all non-hidden, non-retired physical rooms in hotel capacity ("Total Room"),
+    // matching InnGenius (e.g. KOMSAN 51 rooms, RVT 37 rooms, RID01 36 rooms).
     allRoomTypes.add(rt);
     const validRoom = Boolean(rm && rm !== "-" && rm !== "—");
     if (validRoom && !isRetiredRoomNumber(rm)) {
@@ -3599,11 +3599,13 @@ export function buildRevenueAnalysisRows(input: {
         roomTypeVotes.set(rm, votes);
       }
       const cur = votes.get(rt) ?? { weight: 0, latestCin: "" };
-      cur.weight += 10;
+      cur.weight += inactive ? 1 : 10;
       if (cin > cur.latestCin) cur.latestCin = cin;
       votes.set(rt, cur);
     }
 
+    // Strictly exclude Cancelled (5), No-Show (4), and Blocked/OOO (3) from Rented & Revenue
+    if (inactive) continue;
     activeResList.push(r);
   }
 
