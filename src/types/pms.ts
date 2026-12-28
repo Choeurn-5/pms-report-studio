@@ -61,6 +61,7 @@ export interface PropertyConfig {
   enabled: boolean;
   enabledDatasets: DatasetKey[];
   notes?: string;
+  portalSlug?: string;
   productSheetUrl?: string;
   textOverrides?: Record<string, string>;
   createdAt: string;
@@ -84,6 +85,7 @@ export interface PublicPropertyConfig {
   enabled: boolean;
   enabledDatasets: DatasetKey[];
   notes?: string;
+  portalSlug?: string;
   productSheetUrl?: string;
   textOverrides?: Record<string, string>;
   createdAt: string;

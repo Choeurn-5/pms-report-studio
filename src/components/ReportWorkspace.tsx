@@ -1060,8 +1060,14 @@ export function ReportWorkspace({
   ]);
 
   const copyPortalShareLink = () => {
-    const url = new URL(window.location.origin + "/portal");
-    if (selectedProperty) {
+    const useShort = Boolean(
+      selectedProperty?.portalSlug && !selectedProperty?.sealedToken
+    );
+    const url = new URL(
+      window.location.origin +
+        (useShort ? `/p/${selectedProperty!.portalSlug}` : "/portal")
+    );
+    if (!useShort && selectedProperty) {
       if (selectedProperty.clientToken) {
         url.searchParams.set("c", selectedProperty.clientToken);
       } else if (selectedProperty.sealedToken) {
@@ -1096,7 +1102,7 @@ export function ReportWorkspace({
     }
     navigator.clipboard.writeText(url.toString());
     setToast(
-      `Locked client link copied for ${selectedProperty?.name || "this hotel"}`
+      `Short client link copied: ${url.pathname}${url.search}`
     );
     setTimeout(() => setToast(null), 3000);
   };

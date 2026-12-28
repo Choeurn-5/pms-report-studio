@@ -60,6 +60,7 @@ interface PropertyDraft {
   enabled: boolean;
   enabledDatasets: DatasetKey[];
   notes: string;
+  portalSlug: string;
   productSheetUrl: string;
   textOverrides: Record<string, string>;
   hasPassword?: boolean;
@@ -89,6 +90,7 @@ const EMPTY_DRAFT: PropertyDraft = {
   enabled: true,
   enabledDatasets: ALL_DATASETS,
   notes: "",
+  portalSlug: "",
   productSheetUrl: "",
   textOverrides: {},
 };
@@ -247,6 +249,7 @@ export function AdminConsole() {
       enabled: p.enabled,
       enabledDatasets: p.enabledDatasets,
       notes: p.notes || "",
+      portalSlug: p.portalSlug || "",
       productSheetUrl: p.productSheetUrl || "",
       textOverrides: p.textOverrides || {},
       hasPassword: p.hasPassword,
@@ -618,35 +621,36 @@ export function AdminConsole() {
     }
   };
 
-  const copyPropertyClientLink = async (prop: PublicPropertyConfig) => {
-    const url = new URL(window.location.origin + "/portal");
-    if (prop.clientToken) {
-      url.searchParams.set("c", prop.clientToken);
-    } else if (prop.sealedToken) {
-      url.searchParams.set("p", prop.sealedToken);
-    } else {
-      url.searchParams.set("property", prop.id);
+  const getPropertyPortalPath = (prop: PublicPropertyConfig): string => {
+    if (prop.portalSlug && !prop.sealedToken) {
+      return `/p/${encodeURIComponent(prop.portalSlug)}`;
     }
-    await navigator.clipboard.writeText(url.toString());
-    showToast(`Copied locked Client Portal link for "${prop.name}" (hotel-only access)`);
+    if (prop.clientToken) {
+      return `/portal?c=${encodeURIComponent(prop.clientToken)}`;
+    }
+    if (prop.sealedToken) {
+      return `/portal?p=${encodeURIComponent(prop.sealedToken)}`;
+    }
+    return `/portal?property=${prop.id}`;
+  };
+
+  const copyPropertyClientLink = async (prop: PublicPropertyConfig) => {
+    const pathUrl = getPropertyPortalPath(prop);
+    const fullUrl = `${window.location.origin}${pathUrl}`;
+    await navigator.clipboard.writeText(fullUrl);
+    showToast(`Copied short Client Link (${pathUrl}) for "${prop.name}"`);
   };
 
   const copyTemplateLink = async (tpl: ReportTemplate) => {
     const targetProp =
       properties.find((p) => isTemplateVisibleForProperty(tpl, p.id)) ??
       properties[0];
-    const url = new URL(window.location.origin + "/portal");
-    if (targetProp?.clientToken) {
-      url.searchParams.set("c", targetProp.clientToken);
-    } else if (targetProp?.sealedToken) {
-      url.searchParams.set("p", targetProp.sealedToken);
-    } else if (targetProp) {
-      url.searchParams.set("property", targetProp.id);
-    }
+    const basePath = targetProp ? getPropertyPortalPath(targetProp) : "/portal";
+    const url = new URL(window.location.origin + basePath);
     url.searchParams.set("report", tpl.id);
     await navigator.clipboard.writeText(url.toString());
     showToast(
-      `Copied locked client link for "${tpl.name}"${targetProp ? ` (${targetProp.name})` : ""}`
+      `Copied short client link for "${tpl.name}"${targetProp ? ` (${targetProp.name})` : ""}`
     );
   };
 
@@ -896,6 +900,14 @@ export function AdminConsole() {
                           User: <code className="text-[11px]">{prop.username}</code> · TZ:{" "}
                           <code className="text-[11px]">{prop.timezone}</code>
                         </div>
+                        {prop.portalSlug && (
+                          <div className="flex items-center gap-1.5 text-[11px]">
+                            <span className="text-[var(--text-muted)]">Short Link:</span>
+                            <code className="rounded bg-[var(--accent-soft)] text-[var(--accent)] px-1.5 py-0.5 font-mono">
+                              /p/{prop.portalSlug}
+                            </code>
+                          </div>
+                        )}
                         <div className="flex flex-wrap gap-1 pt-1">
                           {prop.enabledDatasets.map((ds) => (
                             <span
@@ -962,16 +974,10 @@ export function AdminConsole() {
                           onClick={() => copyPropertyClientLink(prop)}
                           className="h-7 px-2.5 rounded-md border border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)] hover:opacity-90 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                         >
-                          <Share2 className="h-3 w-3" /> Copy Client Link
+                          <Share2 className="h-3 w-3" /> Copy Short Link
                         </button>
                         <a
-                          href={
-                            prop.clientToken
-                              ? `/portal?c=${encodeURIComponent(prop.clientToken)}`
-                              : prop.sealedToken
-                                ? `/portal?p=${encodeURIComponent(prop.sealedToken)}`
-                                : `/portal?property=${prop.id}`
-                          }
+                          href={getPropertyPortalPath(prop)}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="text-[11px] font-medium text-[var(--accent)] inline-flex items-center gap-1 hover:underline"
@@ -1266,6 +1272,46 @@ export function AdminConsole() {
                 />
               </label>
             </div>
+
+            {draft.id && (
+              <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60 px-3 py-2">
+                <span className="text-[11px] text-[var(--text-muted)] shrink-0">
+                  Short Client URL: <code>/p/</code>
+                </span>
+                <input
+                  type="text"
+                  value={draft.portalSlug}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      portalSlug: e.target.value
+                        .toLowerCase()
+                        .replace(/[^a-z0-9-]+/g, ""),
+                    })
+                  }
+                  placeholder="rvt-8k3m9x"
+                  className="flex-1 min-w-[140px] h-8 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 text-xs font-mono"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const chars = "0123456789abcdefghjkmnpqrstuvwxyz";
+                    let suf = "";
+                    for (let i = 0; i < 6; i++) {
+                      suf += chars[Math.floor(Math.random() * chars.length)];
+                    }
+                    const pfx = (draft.code || draft.name || "hotel")
+                      .toLowerCase()
+                      .replace(/[^a-z0-9]+/g, "")
+                      .slice(0, 8) || "hotel";
+                    setDraft({ ...draft, portalSlug: `${pfx}-${suf}` });
+                  }}
+                  className="h-8 px-2.5 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-[11px] font-medium cursor-pointer shrink-0"
+                >
+                  New Random Link
+                </button>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label className="space-y-1">

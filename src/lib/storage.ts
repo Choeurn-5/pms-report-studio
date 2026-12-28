@@ -1,7 +1,10 @@
 import fs from "fs/promises";
 import path from "path";
 import type { Firestore } from "firebase-admin/firestore";
-import { createClientPortalToken } from "@/lib/client-access";
+import {
+  createClientPortalToken,
+  getEffectivePortalSlug,
+} from "@/lib/client-access";
 import { decryptSecret, encryptSecret, sealJson } from "@/lib/crypto";
 import {
   DEFAULT_REPORT_TEMPLATES,
@@ -152,6 +155,7 @@ export function parseEnvProperties(): PropertyConfig[] {
             ? p.enabledDatasets
             : ALL_DATASETS,
         notes: p.notes || "Loaded from PMS_PROPERTIES_JSON",
+        portalSlug: p.portalSlug || undefined,
         productSheetUrl: p.productSheetUrl || "",
         textOverrides: p.textOverrides || {},
         createdAt: p.createdAt || now,
@@ -415,6 +419,7 @@ export function toPublicProperty(
     enabled: p.enabled,
     enabledDatasets: p.enabledDatasets,
     notes: p.notes,
+    portalSlug: getEffectivePortalSlug(p),
     productSheetUrl: p.productSheetUrl || "",
     textOverrides: p.textOverrides || {},
     createdAt: p.createdAt,

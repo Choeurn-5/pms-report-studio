@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAdminAuthorized } from "@/lib/admin-auth";
-import { verifyClientPortalToken } from "@/lib/client-access";
+import {
+  generateRandomPortalSlug,
+  verifyClientPortalToken,
+} from "@/lib/client-access";
 import { encryptSecret, unsealJson } from "@/lib/crypto";
 import { readStore, toPublicProperty, writeStore } from "@/lib/storage";
 import type { DatasetKey, PropertyConfig } from "@/types/pms";
@@ -101,6 +104,7 @@ export async function POST(req: NextRequest) {
   const body = (await req.json()) as Partial<PropertyConfig> & {
     password?: string;
     sealedToken?: string;
+    regenerateSlug?: boolean;
   };
 
   if (!body.name?.trim() || !body.pid?.trim() || !body.username?.trim()) {
@@ -148,8 +152,32 @@ export async function POST(req: NextRequest) {
     return out;
   };
 
+  const targetId = existing?.id || body.id || `prop-${crypto.randomUUID().slice(0, 8)}`;
+  const rawCandidateSlug = body.regenerateSlug
+    ? generateRandomPortalSlug(body.code || body.name)
+    : body.portalSlug?.trim()
+      ? body.portalSlug
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9-]+/g, "")
+      : existing?.portalSlug || generateRandomPortalSlug(body.code || body.name);
+
+  const duplicateSlug = store.properties.some(
+    (p) =>
+      p.id !== targetId &&
+      (p.portalSlug || "").toLowerCase() === rawCandidateSlug.toLowerCase()
+  );
+  if (duplicateSlug) {
+    return NextResponse.json(
+      {
+        error: `Short portal slug "${rawCandidateSlug}" is already used by another property.`,
+      },
+      { status: 409 }
+    );
+  }
+
   const nextProp: PropertyConfig = {
-    id: existing?.id || body.id || `prop-${crypto.randomUUID().slice(0, 8)}`,
+    id: targetId,
     name: body.name.trim(),
     code: (body.code?.trim() || body.name.trim().slice(0, 6)).toUpperCase(),
     pid: cleanPid,
@@ -166,6 +194,7 @@ export async function POST(req: NextRequest) {
         ? body.enabledDatasets
         : ALL_DATASETS,
     notes: body.notes?.trim() || "",
+    portalSlug: rawCandidateSlug,
     productSheetUrl:
       body.productSheetUrl !== undefined
         ? body.productSheetUrl.trim()

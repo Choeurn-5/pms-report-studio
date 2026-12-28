@@ -1,5 +1,5 @@
 import nodemailer from "nodemailer";
-import { createClientPortalToken } from "@/lib/client-access";
+import { getEffectivePortalSlug } from "@/lib/client-access";
 import { fetchPropertyDataset } from "@/lib/inngenius";
 import {
   buildServerReportPackage,
@@ -294,9 +294,9 @@ export async function executeScheduleDelivery(
     (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "http://localhost:3000");
 
   const portalUrl = schedule.includeLink
-    ? `${origin.replace(/\/$/, "")}/portal?c=${encodeURIComponent(
-        createClientPortalToken(property.id)
-      )}&report=${encodeURIComponent(template.id)}`
+    ? `${origin.replace(/\/$/, "")}/p/${encodeURIComponent(
+        getEffectivePortalSlug(property)
+      )}?report=${encodeURIComponent(template.id)}`
     : undefined;
 
   const queryResult = await fetchPropertyDataset({
