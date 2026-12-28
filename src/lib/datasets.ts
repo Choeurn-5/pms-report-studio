@@ -3581,12 +3581,14 @@ export function buildRevenueAnalysisRows(input: {
     const resId = Number(r.id) || 0;
     if (resId > 0) resById.set(resId, r);
 
+    // Strictly exclude Cancelled (5), No-Show (4), and Blocked/OOO (3) from room inventory and report
+    if (isInactiveResState(r)) continue;
+
     const rt = String(r.roomtype ?? "").trim() || "Standard";
     const rm = String(r.roomno ?? "").trim();
     if (isHiddenRoomType(rt, rm, input.hiddenRoomTypes)) continue;
 
     allRoomTypes.add(rt);
-    const inactive = isInactiveResState(r);
     const validRoom = Boolean(rm && rm !== "-" && rm !== "—");
     if (validRoom && !isRetiredRoomNumber(rm)) {
       allPhysicalRooms.add(rm);
@@ -3597,12 +3599,11 @@ export function buildRevenueAnalysisRows(input: {
         roomTypeVotes.set(rm, votes);
       }
       const cur = votes.get(rt) ?? { weight: 0, latestCin: "" };
-      cur.weight += inactive ? 1 : 10;
+      cur.weight += 10;
       if (cin > cur.latestCin) cur.latestCin = cin;
       votes.set(rt, cur);
     }
 
-    if (inactive) continue;
     activeResList.push(r);
   }
 

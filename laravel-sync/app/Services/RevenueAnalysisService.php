@@ -107,13 +107,16 @@ class RevenueAnalysisService
         $allRoomTypes = [];
 
         foreach ($inventoryRows as $r) {
+            // Strictly exclude Cancelled (5), No-Show (4), and Blocked/OOO (3) from room inventory and report
+            if ($this->isInactiveState((int) $r->state)) {
+                continue;
+            }
             $rt = trim((string) $r->roomtype) ?: 'Standard';
             $rm = trim((string) $r->roomno);
             if ($this->isHiddenRoomType($rt, $rm, $hiddenTypes)) {
                 continue;
             }
             $allRoomTypes[$rt] = true;
-            $inactive = $this->isInactiveState((int) $r->state);
             $validRoom = $rm !== '' && $rm !== '-' && $rm !== '—';
             if ($validRoom && !$this->isRetiredRoomNumber($rm)) {
                 $allPhysicalRooms[$rm] = true;
@@ -121,7 +124,7 @@ class RevenueAnalysisService
                 if (!isset($roomTypeVotes[$rm][$rt])) {
                     $roomTypeVotes[$rm][$rt] = ['weight' => 0, 'latestCin' => ''];
                 }
-                $roomTypeVotes[$rm][$rt]['weight'] += $inactive ? 1 : 10;
+                $roomTypeVotes[$rm][$rt]['weight'] += 10;
                 if ($cin > $roomTypeVotes[$rm][$rt]['latestCin']) {
                     $roomTypeVotes[$rm][$rt]['latestCin'] = $cin;
                 }
