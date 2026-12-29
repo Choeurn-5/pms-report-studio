@@ -1218,39 +1218,6 @@ export function ReportWorkspace({
     );
   }, [templates, selectedProperty, mode]);
 
-  const groupedTemplates = useMemo(() => {
-    const order = [
-      "Combined",
-      "Sales & POS",
-      "Channels & Revenue",
-      "Front Desk & Occupancy",
-      "Guest & Housekeeping",
-      "Cashier & Cards",
-      "Accounting & Audit",
-      "City Ledger & Balances",
-      "Finance",
-      "Reservations",
-      "POS & Charges",
-      "Operations",
-      "Custom",
-    ];
-    const map = new Map<string, ReportTemplate[]>();
-    for (const tpl of propertyTemplates) {
-      const cat = tpl.category || "Custom";
-      const list = map.get(cat) ?? [];
-      list.push(tpl);
-      map.set(cat, list);
-    }
-    return Array.from(map.entries()).sort((a, b) => {
-      const ia = order.indexOf(a[0]);
-      const ib = order.indexOf(b[0]);
-      if (ia === -1 && ib === -1) return a[0].localeCompare(b[0]);
-      if (ia === -1) return 1;
-      if (ib === -1) return -1;
-      return ia - ib;
-    });
-  }, [propertyTemplates]);
-
   const activeFacetEntries = useMemo(
     () => Object.entries(facetValues).filter(([, val]) => Boolean(val)),
     [facetValues]
@@ -1612,14 +1579,10 @@ export function ReportWorkspace({
                   className="flex-1 sm:flex-none min-w-0 h-9 sm:h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium sm:max-w-[290px]"
                 >
                   {!selectedTemplateId && <option value="">Custom Ad-Hoc View</option>}
-                  {groupedTemplates.map(([cat, list]) => (
-                    <optgroup key={cat} label={`${cat} (${list.length})`}>
-                      {list.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name}
-                        </option>
-                      ))}
-                    </optgroup>
+                  {propertyTemplates.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
                   ))}
                 </select>
               </div>
@@ -1652,7 +1615,7 @@ export function ReportWorkspace({
                   {dateRangeLabel}
                 </span>
 
-                {dataset !== "pos_checks" && (
+                {dataset !== "pos_checks" && dataset !== "revenue_analysis" && (
                   <button
                     type="button"
                     aria-expanded={filtersPanelOpen}
@@ -1690,6 +1653,7 @@ export function ReportWorkspace({
 
             {/* Active Filter Chips when Filter Panel is Collapsed */}
             {dataset !== "pos_checks" &&
+              dataset !== "revenue_analysis" &&
               !filtersPanelOpen &&
               (activeFacetEntries.length > 0 ||
                 quickRules.length > 0 ||
@@ -1762,8 +1726,8 @@ export function ReportWorkspace({
                 </div>
               )}
 
-            {/* Filter Bar (always streamlined on POS Check Detail; collapsible on other reports) */}
-            {(filtersPanelOpen || dataset === "pos_checks") && (
+            {/* Filter Bar (date-only on Revenue Analysis; streamlined on POS Check Detail; collapsible on other reports) */}
+            {(filtersPanelOpen || dataset === "pos_checks" || dataset === "revenue_analysis") && (
               <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/75 p-3 sm:p-3.5 space-y-3">
                 {/* Row 1: Date Range + Reset */}
                 <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2.5">
@@ -1779,9 +1743,10 @@ export function ReportWorkspace({
                     }}
                   />
 
-                  {(activeFacetEntries.length > 0 ||
-                    quickRules.length > 0 ||
-                    searchQuery.trim().length > 0) && (
+                  {dataset !== "revenue_analysis" &&
+                    (activeFacetEntries.length > 0 ||
+                      quickRules.length > 0 ||
+                      searchQuery.trim().length > 0) && (
                     <button
                       type="button"
                       onClick={() => {
@@ -1799,6 +1764,7 @@ export function ReportWorkspace({
                 </div>
 
                 {/* Row 2: Quick Search + Category Facet Dropdowns */}
+                {dataset !== "revenue_analysis" && (
                 <div
                   className={`grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-[var(--border-subtle)] ${
                     dataset === "pos_checks"
@@ -1845,9 +1811,10 @@ export function ReportWorkspace({
                     </select>
                   ))}
                 </div>
+                )}
 
                 {/* Row 3: Custom Column / Amount Condition Builder */}
-                {dataset !== "pos_checks" && (
+                {dataset !== "pos_checks" && dataset !== "revenue_analysis" && (
                 <div className="pt-2 border-t border-[var(--border-subtle)] space-y-2">
                   <div className="flex flex-col sm:flex-row sm:items-center gap-2 text-xs">
                     <span className="text-[11px] font-semibold text-[var(--text-secondary)] shrink-0">

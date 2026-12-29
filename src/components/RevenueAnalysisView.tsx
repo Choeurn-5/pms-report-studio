@@ -398,8 +398,8 @@ export function RevenueAnalysisView({
           <div className="bg-sky-500 text-white font-bold text-sm sm:text-base px-5 py-1.5 rounded-sm tracking-tight sm:min-w-[240px] text-right shadow-xs">
             Revenue Analysis
           </div>
-          <div className="flex flex-wrap items-center sm:justify-end gap-2 text-[11px] text-[var(--text-muted)] font-mono">
-            <span>
+          <div className="flex flex-wrap items-center sm:justify-end gap-x-3 gap-y-1.5 text-[11px] text-[var(--text-muted)] font-mono">
+            <span className="sm:text-right">
               Inventory: <strong>{data.physicalRooms}</strong> rooms/night ·{" "}
               <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
                 Available = Total Room − Rented
@@ -411,7 +411,7 @@ export function RevenueAnalysisView({
                 type="button"
                 onClick={openRoomTypePicker}
                 title="Hide non-rental room types (Desk Folio, Connecting, Meeting Room, etc.) matching InnGenius"
-                className="no-print h-6 px-2 rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-elevated)] text-[11px] font-sans font-semibold text-[var(--text-primary)] inline-flex items-center gap-1 cursor-pointer"
+                className="no-print h-6 px-2.5 rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-elevated)] text-[11px] font-sans font-semibold text-[var(--text-primary)] inline-flex items-center gap-1 shrink-0 whitespace-nowrap cursor-pointer"
               >
                 <SlidersHorizontal className="h-3 w-3 text-[var(--accent)]" />
                 <span>Room Types Filter</span>
@@ -422,7 +422,7 @@ export function RevenueAnalysisView({
       </div>
 
       {/* Inline Admin Room Type Exclusion Drawer (Hide from room reports) */}
-      {roomPickerOpen && (
+      {isAdmin && roomPickerOpen && (
         <div className="no-print rounded-xl border border-[var(--accent)]/35 bg-[var(--bg-canvas)] p-3.5 text-xs space-y-3">
           <div className="flex items-start justify-between gap-2">
             <div>
