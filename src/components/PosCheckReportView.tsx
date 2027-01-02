@@ -1,7 +1,17 @@
 "use client";
 
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, CalendarDays, Printer, Receipt, X } from "lucide-react";
+import {
+  AlertTriangle,
+  CalendarDays,
+  Download,
+  Loader2,
+  Printer,
+  Receipt,
+  Square,
+  X,
+} from "lucide-react";
+import type { PmsPagerProgress } from "@/lib/pms-pager";
 import type { NormalizedRow } from "@/types/pms";
 
 export interface PosCheckGroup {
@@ -605,6 +615,9 @@ export function PosCheckReportView({
   propertyCode = "",
   truncated = false,
   pagesFetched,
+  pagerProgress = null,
+  onLoadAllPages,
+  onStopLoadAll,
 }: {
   rows: NormalizedRow[];
   currency: string;
@@ -612,6 +625,9 @@ export function PosCheckReportView({
   propertyCode?: string;
   truncated?: boolean;
   pagesFetched?: number;
+  pagerProgress?: PmsPagerProgress | null;
+  onLoadAllPages?: () => void;
+  onStopLoadAll?: () => void;
 }) {
   const [selectedDay, setSelectedDay] = useState<string>("");
   const [activeTicket, setActiveTicket] = useState<PosCheckGroup | null>(null);
@@ -626,28 +642,81 @@ export function PosCheckReportView({
 
   const currencyPrefix = currency && currency !== "USD" ? `${currency} ` : "";
 
-  const truncatedBanner = truncated ? (
-    <div className="no-print rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2.5 text-left">
-      <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-500" />
-      <div>
-        <strong>Live scan limit reached</strong>
-        {typeof pagesFetched === "number" ? ` (${pagesFetched} pages fetched)` : ""}. InnGenius returns newest transactions first — older POS folios beyond the live scan cap on high-volume dates may not appear without cPanel MySQL POS sync.
+  const progressBanner = pagerProgress ? (
+    <div className="no-print rounded-xl border border-[var(--accent)]/40 bg-[var(--accent-soft)]/50 px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2.5">
+      <div className="flex items-start gap-2.5">
+        <Loader2 className="h-4 w-4 shrink-0 mt-0.5 animate-spin text-[var(--accent)]" />
+        <div className="space-y-0.5">
+          <div className="font-semibold text-[var(--text-primary)]">
+            Deep Paging: {pagerProgress.stageLabel} — Page {pagerProgress.pagesFetched}
+          </div>
+          <div className="text-[11px] font-mono text-[var(--text-secondary)]">
+            {pagerProgress.rowsCollected.toLocaleString()} records loaded
+            {pagerProgress.oldestDate ? ` · reached ${pagerProgress.oldestDate}` : ""}
+          </div>
+        </div>
       </div>
+      {onStopLoadAll && (
+        <button
+          type="button"
+          onClick={onStopLoadAll}
+          className="h-7 px-2.5 rounded-lg border border-[var(--danger)]/40 bg-[var(--bg-surface)] text-[var(--danger)] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+        >
+          <Square className="h-3 w-3" />
+          <span>Stop</span>
+        </button>
+      )}
     </div>
   ) : null;
+
+  const truncatedBanner =
+    !pagerProgress && truncated ? (
+      <div className="no-print rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2.5 text-left">
+        <div className="flex items-start gap-2.5 flex-1 min-w-[220px]">
+          <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-500" />
+          <div>
+            <strong>Live scan limit reached</strong>
+            {typeof pagesFetched === "number" ? ` (${pagesFetched} pages fetched)` : ""}. InnGenius returns newest transactions first — older POS folios on high-volume hotels may sit on deeper pages.
+          </div>
+        </div>
+        {onLoadAllPages && (
+          <button
+            type="button"
+            onClick={onLoadAllPages}
+            className="h-8 px-3 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-90 shrink-0 cursor-pointer"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Load All Pages to Date</span>
+          </button>
+        )}
+      </div>
+    ) : null;
 
   if (allGrouped.totalChecks === 0) {
     return (
       <div className="space-y-3">
+        {progressBanner}
         {truncatedBanner}
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] py-14 px-6 text-center space-y-2">
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] py-14 px-6 text-center space-y-2.5">
           <Receipt className="h-7 w-7 mx-auto text-[var(--text-muted)]" />
           <p className="text-sm font-semibold">No POS folios found for this date range</p>
           <p className="text-xs text-[var(--text-secondary)]">
             {truncated
-              ? "Older transactions for this date fell beyond the live page cap. Try a more recent date or date range."
+              ? "Older transactions for this date fell beyond the fast server page cap. Click below to scan deeper pages progressively."
               : "No POS bills or folio charges were recorded in InnGenius for the selected dates."}
           </p>
+          {truncated && !pagerProgress && onLoadAllPages && (
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={onLoadAllPages}
+                className="h-9 px-4 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-90 cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Load All Pages to Date</span>
+              </button>
+            </div>
+          )}
         </div>
       </div>
     );
@@ -655,6 +724,7 @@ export function PosCheckReportView({
 
   return (
     <div className="space-y-3.5">
+      {progressBanner}
       {truncatedBanner}
       {/* Daily Bills Count Summary Strip */}
       <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 sm:p-3.5 space-y-2">

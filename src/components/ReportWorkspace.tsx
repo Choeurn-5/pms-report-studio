@@ -70,6 +70,10 @@ import {
 } from "@/lib/exporters";
 import { applyCalculatedFields, applyFilterRules } from "@/lib/formula";
 import {
+  fetchUnlimitedPosChecksInBrowser,
+  type PmsPagerProgress,
+} from "@/lib/pms-pager";
+import {
   recomputeRevenueFromCache,
   syncRevenueAnalysis,
   type RevenueSyncProgress,
@@ -309,6 +313,9 @@ export function ReportWorkspace({
   const [syncBackendEnabled, setSyncBackendEnabled] = useState(false);
   const revenueAbortRef = useRef<AbortController | null>(null);
   const revenueSyncRunningRef = useRef(false);
+  const [posPagerProgress, setPosPagerProgress] =
+    useState<PmsPagerProgress | null>(null);
+  const posPagerAbortRef = useRef<AbortController | null>(null);
   const [sheetSyncMeta, setSheetSyncMeta] = useState<{
     sheetConfigured: boolean;
     sheetUrl?: string;
@@ -698,17 +705,67 @@ export function ReportWorkspace({
     [selectedProperty, mode, initialClientToken, startDate, endDate]
   );
 
-  // Abort background revenue sync when leaving Revenue Analysis or unmounting
+  // Abort background revenue sync & deep POS pager when leaving report or switching hotel/dates
   useEffect(() => {
     if (dataset !== "revenue_analysis") {
       revenueAbortRef.current?.abort();
       revenueSyncRunningRef.current = false;
     }
+    posPagerAbortRef.current?.abort();
     return () => {
       revenueAbortRef.current?.abort();
       revenueSyncRunningRef.current = false;
+      posPagerAbortRef.current?.abort();
     };
-  }, [dataset, selectedPropertyId]);
+  }, [dataset, selectedPropertyId, startDate, endDate]);
+
+  const handleLoadAllPosPages = useCallback(async () => {
+    if (!selectedProperty || dataset !== "pos_checks") return;
+    posPagerAbortRef.current?.abort();
+    const controller = new AbortController();
+    posPagerAbortRef.current = controller;
+    setQueryError(null);
+    setPosPagerProgress({
+      meta: "chargesdb",
+      stageLabel: "POS Charges (chargesdb)",
+      pagesFetched: 0,
+      rowsCollected: 0,
+      oldestDate: "",
+      newestDate: "",
+      reachedEnd: false,
+      stoppedEarly: false,
+    });
+    try {
+      const res = await fetchUnlimitedPosChecksInBrowser({
+        property: selectedProperty,
+        clientToken: mode === "portal" ? initialClientToken : undefined,
+        startDate: startDate || undefined,
+        endDate: endDate || undefined,
+        signal: controller.signal,
+        onProgress: (p) => setPosPagerProgress(p),
+      });
+      if (!controller.signal.aborted) {
+        setRawRows(res.rows);
+        setFetchMeta({
+          pagesFetched: res.pagesFetched,
+          totalRawRows: res.totalRawRows,
+          truncated: res.truncated,
+          fetchedAt: res.fetchedAt,
+        });
+      }
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        setQueryError(
+          err instanceof Error ? err.message : "Failed to load deeper POS pages"
+        );
+      }
+    } finally {
+      if (posPagerAbortRef.current === controller) {
+        posPagerAbortRef.current = null;
+        setPosPagerProgress(null);
+      }
+    }
+  }, [selectedProperty, dataset, mode, initialClientToken, startDate, endDate]);
 
   // Fetch live PMS data whenever property, dataset, date range, or maxPages changes
   const runQuery = useCallback(async (forceRefresh = false, silent = false) => {
@@ -2294,6 +2351,12 @@ export function ReportWorkspace({
                   propertyCode={selectedProperty?.code || ""}
                   truncated={fetchMeta?.truncated}
                   pagesFetched={fetchMeta?.pagesFetched}
+                  pagerProgress={posPagerProgress}
+                  onLoadAllPages={() => void handleLoadAllPosPages()}
+                  onStopLoadAll={() => {
+                    posPagerAbortRef.current?.abort();
+                    setPosPagerProgress(null);
+                  }}
                 />
               )}
             </div>

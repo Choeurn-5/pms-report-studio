@@ -25,6 +25,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { BulkExportPanel } from "@/components/BulkExportPanel";
 import { SchedulesPanel } from "@/components/SchedulesPanel";
 import {
   loadBrowserProperties,
@@ -98,7 +99,7 @@ const EMPTY_DRAFT: PropertyDraft = {
 
 export function AdminConsole() {
   const [tab, setTab] = useState<
-    "properties" | "templates" | "schedules" | "deployment"
+    "properties" | "templates" | "schedules" | "export" | "deployment"
   >("properties");
   const [properties, setProperties] = useState<PublicPropertyConfig[]>([]);
   const [templates, setTemplates] = useState<ReportTemplate[]>([]);
@@ -877,6 +878,11 @@ export function AdminConsole() {
               label: "Auto Send (Schedules)",
             },
             {
+              id: "export",
+              shortLabel: "All Pages",
+              label: "Bulk Export (All Pages)",
+            },
+            {
               id: "deployment",
               shortLabel: "Storage",
               label: "Vercel & Storage",
@@ -1182,6 +1188,11 @@ export function AdminConsole() {
           <SchedulesPanel
             properties={properties}
             templates={templates}
+            showToast={showToast}
+          />
+        ) : tab === "export" ? (
+          <BulkExportPanel
+            properties={properties}
             showToast={showToast}
           />
         ) : (

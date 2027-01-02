@@ -1396,6 +1396,140 @@ export async function fetchRawRevenuePages(options: {
   };
 }
 
+export interface RawPmsPageChunkResult {
+  meta: RawDatasetKey;
+  mode: "raw" | "normalized";
+  startPage: number;
+  pagesFetched: number;
+  reachedEnd: boolean;
+  rows: NormalizedRow[];
+  oldestDate: string;
+  newestDate: string;
+  rawRowCount: number;
+  fetchedAt: string;
+}
+
+function getStopDateKeyForMeta(meta: RawDatasetKey): string {
+  if (meta === "chargesdb" || meta === "reservationdetaileddb") return "created_day";
+  if (meta === "paymentsdb") return "date_day";
+  if (meta === "shift_activations") return "started_day";
+  return "modified_day";
+}
+
+function stripRawDPrefix(item: Record<string, unknown>): NormalizedRow {
+  const out: NormalizedRow = {};
+  for (const [k, v] of Object.entries(item)) {
+    const cleanKey = k.startsWith("d.") ? k.slice(2) : k;
+    if (v === null || v === undefined) {
+      out[cleanKey] = null;
+    } else if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
+      out[cleanKey] = v;
+    } else {
+      out[cleanKey] = JSON.stringify(v);
+    }
+  }
+  return out;
+}
+
+/**
+ * Generalized Next.js equivalent of InnGenius's Python download_all.py pager:
+ * fetches 1–3 pages per fast server call so the browser can loop page=0, 1, 2...
+ * indefinitely without Vercel serverless timeouts.
+ */
+export async function fetchRawPmsPages(options: {
+  property: PropertyConfig;
+  meta: RawDatasetKey;
+  startPage: number;
+  pageCount?: number;
+  mode?: "raw" | "normalized";
+  forceRefresh?: boolean;
+}): Promise<RawPmsPageChunkResult> {
+  const {
+    property,
+    meta,
+    mode = "normalized",
+    forceRefresh = false,
+  } = options;
+  const startPage = Math.max(0, Math.floor(options.startPage));
+  const pageCount = Math.max(1, Math.min(3, Math.floor(options.pageCount ?? 3)));
+  const password = decryptSecret(property.passwordEncrypted);
+  if (!property.username || !password) {
+    throw new Error(`Missing credentials for property "${property.name}"`);
+  }
+  const authHeader = buildAuthHeader(property.username, password);
+
+  const pageNums = Array.from({ length: pageCount }, (_, i) => startPage + i);
+  const rawPages = await Promise.all(
+    pageNums.map((pg) =>
+      fetchSinglePage(
+        property.baseUrl,
+        property.pid,
+        meta,
+        pg,
+        authHeader,
+        forceRefresh && pg < 6
+      )
+    )
+  );
+
+  let pagesFetched = 0;
+  let reachedEnd = false;
+  let rawRowCount = 0;
+  const rawCombined: Record<string, unknown>[] = [];
+
+  for (const pageRows of rawPages) {
+    pagesFetched += 1;
+    rawRowCount += pageRows.length;
+    if (pageRows.length === 0) {
+      reachedEnd = true;
+      break;
+    }
+    rawCombined.push(...pageRows);
+    if (pageRows.length < PAGE_SIZE) {
+      reachedEnd = true;
+      break;
+    }
+  }
+
+  const normalized = normalizeDatasetRows(meta, rawCombined);
+  const stopKey = getStopDateKeyForMeta(meta);
+  let oldestDate = "";
+  let newestDate = "";
+  for (const r of normalized) {
+    const ymd = extractYmd(String(r[stopKey] ?? ""));
+    if (ymd) {
+      if (!oldestDate || ymd < oldestDate) oldestDate = ymd;
+      if (!newestDate || ymd > newestDate) newestDate = ymd;
+    }
+  }
+
+  let outputRows: NormalizedRow[];
+  if (mode === "raw") {
+    outputRows = rawCombined.map(stripRawDPrefix);
+  } else if (meta === "FullProductList" && property.productSheetUrl?.trim()) {
+    const sheetMapping = await fetchProductSheetMapping(
+      property.productSheetUrl,
+      false
+    );
+    outputRows = mergeProductSheetOntoCatalogRows(normalized, sheetMapping).rows;
+  } else {
+    outputRows = normalized;
+  }
+
+  return {
+    meta,
+    mode,
+    startPage,
+    pagesFetched,
+    reachedEnd,
+    rows: applyPropertyTextOverrides(outputRows, property.textOverrides),
+    oldestDate,
+    newestDate,
+    rawRowCount,
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
 export async function testInnGeniusConnection(params: {
   baseUrl: string;
   pid: string;
