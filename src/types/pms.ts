@@ -13,7 +13,8 @@ export type CombinedDatasetKey =
   | "pos_checks"
   | "night_audit"
   | "breakfast_breakdown"
-  | "revenue_analysis";
+  | "revenue_analysis"
+  | "history_forecast";
 
 export type DatasetKey = RawDatasetKey | CombinedDatasetKey;
 
@@ -133,6 +134,7 @@ export type DatePreset =
   | "this_month"
   | "last_month"
   | "this_year"
+  | "history_forecast_30"
   | "all"
   | "custom";
 

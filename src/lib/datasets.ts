@@ -68,6 +68,7 @@ export const COMBINED_DATASET_REQUIREMENTS: Record<CombinedDatasetKey, RawDatase
     "FullProductList",
     "shift_activations",
   ],
+  history_forecast: ["reservationdetaileddb", "chargesdb"],
 };
 
 export function isCombinedDataset(key: DatasetKey): key is CombinedDatasetKey {
@@ -79,7 +80,8 @@ export function isCombinedDataset(key: DatasetKey): key is CombinedDatasetKey {
     key === "pos_checks" ||
     key === "night_audit" ||
     key === "breakfast_breakdown" ||
-    key === "revenue_analysis"
+    key === "revenue_analysis" ||
+    key === "history_forecast"
   );
 }
 
@@ -732,6 +734,43 @@ export const DATASET_DEFINITIONS: Record<DatasetKey, DatasetDefinition> = {
       { key: "physical_rooms", label: "Total Hotel Rooms", type: "number", defaultVisible: false },
     ],
   },
+
+  history_forecast: {
+    key: "history_forecast",
+    name: "History and Forecast",
+    shortName: "History & Forecast",
+    description:
+      "Daily past History vs future Forecast showing Occupied Rooms, Arrivals, Departures, Individual vs Group segments, Comp, House Use, Occupancy %, Net Room Revenue, ADR, Day Use, No-Show, Out-of-Order (OOO), and Guests.",
+    defaultDateField: "date",
+    dateFields: [{ key: "date", label: "Stay Date" }],
+    fields: [
+      { key: "section", label: "Section", type: "badge", defaultVisible: true, filterable: true, groupable: true },
+      { key: "date", label: "Date", type: "date", defaultVisible: true, filterable: true },
+      { key: "day_name", label: "Day", type: "string", defaultVisible: true, filterable: true, groupable: true },
+      { key: "total_occ", label: "Total Occ.", type: "number", defaultVisible: true, aggregatable: true },
+      { key: "arr_rooms", label: "Arr. Rooms", type: "number", defaultVisible: true, aggregatable: true },
+      { key: "comp_rooms", label: "Comp. Rooms", type: "number", defaultVisible: true, aggregatable: true },
+      { key: "house_use", label: "House Use", type: "number", defaultVisible: true, aggregatable: true },
+      { key: "deduct_indiv", label: "Deduct Indiv.", type: "number", defaultVisible: true, aggregatable: true },
+      { key: "non_ded_indiv", label: "Non-Ded. Indiv.", type: "number", defaultVisible: true, aggregatable: true },
+      { key: "deduct_group", label: "Deduct Group", type: "number", defaultVisible: true, aggregatable: true },
+      { key: "non_ded_group", label: "Non-Ded. Group", type: "number", defaultVisible: true, aggregatable: true },
+      { key: "occ_pct", label: "Occ.%", type: "number", defaultVisible: true, aggregatable: true },
+      { key: "room_revenue", label: "Room Revenue", type: "currency", defaultVisible: true, aggregatable: true },
+      { key: "adr", label: "Average Rate", type: "currency", defaultVisible: true, aggregatable: true },
+      { key: "dep_rooms", label: "Dep. Rooms", type: "number", defaultVisible: true, aggregatable: true },
+      { key: "day_use_rooms", label: "Day Use Rooms", type: "number", defaultVisible: true, aggregatable: true },
+      { key: "no_show_rooms", label: "No Show Rooms", type: "number", defaultVisible: true, aggregatable: true },
+      { key: "ooo_rooms", label: "OOO Rooms", type: "number", defaultVisible: true, aggregatable: true },
+      { key: "adl_chl", label: "Adl. & Chl.", type: "number", defaultVisible: true, aggregatable: true },
+      { key: "available_rooms", label: "Avail. Rooms (Excl. OOO)", type: "number", defaultVisible: false },
+      { key: "physical_rooms", label: "Physical Rooms", type: "number", defaultVisible: false },
+      { key: "today_ymd", label: "Report Date", type: "date", defaultVisible: false },
+      { key: "period_start", label: "From Date", type: "date", defaultVisible: false },
+      { key: "period_end", label: "To Date", type: "date", defaultVisible: false },
+      { key: "nights", label: "Nights", type: "number", defaultVisible: false },
+    ],
+  },
 };
 
 export const DATASET_LIST: DatasetDefinition[] = Object.values(DATASET_DEFINITIONS);
@@ -900,6 +939,7 @@ export function inferFieldSourceGroup(dataset: DatasetKey, key: string): string 
   if (dataset === "night_audit") return "Night Audit";
   if (dataset === "breakfast_breakdown") return "Breakfast";
   if (dataset === "revenue_analysis") return "Revenue Analysis";
+  if (dataset === "history_forecast") return "History & Forecast";
 
   if (dataset === "combined_daily") {
     if (
@@ -3461,7 +3501,7 @@ export function buildBreakfastBreakdownRows(input: {
 
 const REV_SHORT_WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
-function getYmdWeekdayShort(ymd: string): string {
+export function getYmdWeekdayShort(ymd: string): string {
   const m = ymd.match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (!m) return "";
   const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
@@ -3533,35 +3573,32 @@ function isInactiveResState(r: NormalizedRow): boolean {
   return /cancel|no[-\s]?show|block|ooo/.test(label);
 }
 
-export function buildRevenueAnalysisRows(input: {
-  reservations: NormalizedRow[];
-  charges: NormalizedRow[];
-  hiddenRoomTypes?: string[];
-  startDate?: string;
-  endDate?: string;
-  timeZone?: string;
-}): NormalizedRow[] {
-  const tz = input.timeZone || "Asia/Phnom_Penh";
-  const today = getTodayYmd(tz);
-  const rawStart = input.startDate || input.endDate || today;
-  const rawEnd = input.endDate || rawStart;
-  const periodStart = rawStart <= rawEnd ? rawStart : rawEnd;
-  const periodEnd = rawStart <= rawEnd ? rawEnd : rawStart;
-
-  // Build inclusive list of dates [periodStart .. periodEnd]
+function buildDayRange(
+  periodStart: string,
+  periodEnd: string,
+  fallbackDay: string
+): string[] {
   const dayList: string[] = [];
   let cursor = periodStart;
   while (cursor <= periodEnd && dayList.length < 400) {
     dayList.push(cursor);
     cursor = addDaysYmd(cursor, 1);
   }
-  if (dayList.length === 0) dayList.push(today);
-  const periodNights = dayList.length;
+  if (dayList.length === 0) dayList.push(fallbackDay);
+  return dayList;
+}
 
-  // Deduplicate reservations & charges
+function hasValidRoomNumber(roomNo: string): boolean {
+  return Boolean(roomNo && roomNo !== "-" && roomNo !== "—");
+}
+
+function analyzePropertyInventory(
+  reservations: NormalizedRow[],
+  hiddenRoomTypes?: string[]
+) {
   const seenRes = new Set<number>();
   const uniqueRes: NormalizedRow[] = [];
-  for (const r of input.reservations) {
+  for (const r of reservations) {
     const id = Number(r.id) || 0;
     if (id > 0) {
       if (seenRes.has(id)) continue;
@@ -3570,11 +3607,11 @@ export function buildRevenueAnalysisRows(input: {
     uniqueRes.push(r);
   }
 
-  // Detect distinct physical rooms & room types dynamically from PMS reservations
   const resById = new Map<number, NormalizedRow>();
   const roomTypeVotes = new Map<string, Map<string, { weight: number; latestCin: string }>>();
   const allPhysicalRooms = new Set<string>();
   const allRoomTypes = new Set<string>();
+  const nonHiddenResList: NormalizedRow[] = [];
   const activeResList: NormalizedRow[] = [];
 
   for (const r of uniqueRes) {
@@ -3584,13 +3621,11 @@ export function buildRevenueAnalysisRows(input: {
     const inactive = isInactiveResState(r);
     const rt = String(r.roomtype ?? "").trim() || "Standard";
     const rm = String(r.roomno ?? "").trim();
-    if (isHiddenRoomType(rt, rm, input.hiddenRoomTypes)) continue;
+    if (isHiddenRoomType(rt, rm, hiddenRoomTypes)) continue;
 
-    // Include all non-hidden, non-retired physical rooms in hotel capacity ("Total Room"),
-    // matching InnGenius (e.g. KOMSAN 51 rooms, RVT 37 rooms, RID01 36 rooms).
+    nonHiddenResList.push(r);
     allRoomTypes.add(rt);
-    const validRoom = Boolean(rm && rm !== "-" && rm !== "—");
-    if (validRoom && !isRetiredRoomNumber(rm)) {
+    if (hasValidRoomNumber(rm) && !isRetiredRoomNumber(rm)) {
       allPhysicalRooms.add(rm);
       const cin = extractYmd(r.cindate) || "";
       let votes = roomTypeVotes.get(rm);
@@ -3604,12 +3639,11 @@ export function buildRevenueAnalysisRows(input: {
       votes.set(rt, cur);
     }
 
-    // Strictly exclude Cancelled (5), No-Show (4), and Blocked/OOO (3) from Rented & Revenue
-    if (inactive) continue;
-    activeResList.push(r);
+    if (!inactive) {
+      activeResList.push(r);
+    }
   }
 
-  // Assign each physical room to exactly one room type so renames/moves never double-count inventory
   const roomsByType = new Map<string, Set<string>>();
   for (const [rm, votes] of roomTypeVotes.entries()) {
     let bestRt = "";
@@ -3631,6 +3665,39 @@ export function buildRevenueAnalysisRows(input: {
       roomsByType.set(bestRt, set);
     }
   }
+
+  return {
+    uniqueRes,
+    resById,
+    nonHiddenResList,
+    activeResList,
+    allRoomTypes,
+    allPhysicalRooms,
+    roomsByType,
+  };
+}
+
+export function buildRevenueAnalysisRows(input: {
+  reservations: NormalizedRow[];
+  charges: NormalizedRow[];
+  hiddenRoomTypes?: string[];
+  startDate?: string;
+  endDate?: string;
+  timeZone?: string;
+}): NormalizedRow[] {
+  const tz = input.timeZone || "Asia/Phnom_Penh";
+  const today = getTodayYmd(tz);
+  const rawStart = input.startDate || input.endDate || today;
+  const rawEnd = input.endDate || rawStart;
+  const periodStart = rawStart <= rawEnd ? rawStart : rawEnd;
+  const periodEnd = rawStart <= rawEnd ? rawEnd : rawStart;
+
+  // Build inclusive list of dates [periodStart .. periodEnd]
+  const dayList = buildDayRange(periodStart, periodEnd, today);
+  const periodNights = dayList.length;
+
+  const { resById, allPhysicalRooms, allRoomTypes, roomsByType, activeResList } =
+    analyzePropertyInventory(input.reservations, input.hiddenRoomTypes);
 
   const typeStats = new Map<string, { rented: number; revenue: number; maxDaily: number }>();
   for (const rt of allRoomTypes) {
@@ -3852,6 +3919,246 @@ export function buildRevenueAnalysisRows(input: {
   }
 
   return rows;
+}
+
+/**
+ * Builds daily OPERA-style History and Forecast rows from InnGenius data:
+ * - Splits days before `today` into "History" and >= `today` into "Forecast"
+ * - Excludes hidden/pseudo room types and Cancelled (5) bookings
+ * - Excludes Day Use & No-Show from Occ.% and ADR; includes House Use in Occ.% & ADR
+ * - Excludes OOO / Blocked rooms (state 3) from Occ.% denominator
+ * - Computes Net Room Revenue using net `roomRates` lines (excluding `_tax_percentage`)
+ */
+export function buildHistoryForecastRows(input: {
+  reservations: NormalizedRow[];
+  charges: NormalizedRow[];
+  hiddenRoomTypes?: string[];
+  startDate?: string;
+  endDate?: string;
+  timeZone?: string;
+}): NormalizedRow[] {
+  const tz = input.timeZone || "Asia/Phnom_Penh";
+  const today = getTodayYmd(tz);
+  const rawStart = input.startDate || addDaysYmd(today, -14);
+  const rawEnd = input.endDate || addDaysYmd(today, 15);
+  const periodStart = rawStart <= rawEnd ? rawStart : rawEnd;
+  const periodEnd = rawStart <= rawEnd ? rawEnd : rawStart;
+
+  const dayList = buildDayRange(periodStart, periodEnd, today);
+  const periodNights = dayList.length;
+
+  const { resById, nonHiddenResList, activeResList, allPhysicalRooms, roomsByType } =
+    analyzePropertyInventory(input.reservations, input.hiddenRoomTypes);
+
+  // Derive consistent hotel physical capacity (matches Revenue Analysis)
+  let totalPhysicalRooms = allPhysicalRooms.size;
+  let byTypeSum = 0;
+  for (const rms of roomsByType.values()) {
+    byTypeSum += rms.size;
+  }
+  totalPhysicalRooms = Math.max(totalPhysicalRooms, byTypeSum);
+
+  // Prefer Checked-In (1) -> Checked-Out (2) -> Pending (0) when deduplicating room nights
+  const sortedActive = [...activeResList].sort((a, b) => {
+    const rank = (s: number) => (s === 1 ? 0 : s === 2 ? 1 : 2);
+    return rank(Number(a.state ?? 0)) - rank(Number(b.state ?? 0));
+  });
+
+  // Collect Net Room Revenue from chargesdb `roomRates` lines (strictly excluding `_tax_percentage`)
+  const seenChg = new Set<string>();
+  const chargeRevByDay = new Map<string, number>();
+  const hasChargeForResDay = new Set<string>();
+  const hasChargeForRoomDay = new Set<string>();
+
+  for (const c of input.charges) {
+    const k = `${c.id}|${c.typeofcharge}|${c.tax_id ?? ""}|${c.folioitem_id}|${c.amount}|${c.tax}|${c.product}`;
+    if (seenChg.has(k)) continue;
+    seenChg.add(k);
+
+    const tc = String(c.typeofcharge ?? "").trim().toLowerCase();
+    if (tc !== "roomrates") continue;
+
+    const cd = extractYmd(c.chargedate);
+    if (!cd || cd < periodStart || cd > periodEnd) continue;
+
+    const resId = Number(c.reservation_id ?? 0);
+    const linkedRes = resId > 0 ? resById.get(resId) : undefined;
+    if (linkedRes && isInactiveResState(linkedRes)) {
+      if (resId > 0) hasChargeForResDay.add(`${resId}|${cd}`);
+      continue;
+    }
+
+    const rawProduct = String(c.product ?? "").trim();
+    const rt = rawProduct || String(linkedRes?.roomtype ?? "").trim() || "Standard";
+    const linkedRm = String(linkedRes?.roomno ?? "").trim();
+    if (
+      isHiddenRoomType(rt, "", input.hiddenRoomTypes) ||
+      (!rawProduct &&
+        linkedRes &&
+        isHiddenRoomType(String(linkedRes.roomtype ?? ""), linkedRm, input.hiddenRoomTypes))
+    ) {
+      if (resId > 0) hasChargeForResDay.add(`${resId}|${cd}`);
+      continue;
+    }
+
+    // Exclude Day Use bookings from Net Room Revenue / ADR per report rules
+    if (linkedRes) {
+      const lCin = extractYmd(linkedRes.cindate);
+      const lCout = extractYmd(linkedRes.coutdate);
+      if (lCin && lCout && lCin === lCout) {
+        if (resId > 0) hasChargeForResDay.add(`${resId}|${cd}`);
+        continue;
+      }
+    }
+
+    if (resId > 0) hasChargeForResDay.add(`${resId}|${cd}`);
+    if (hasValidRoomNumber(linkedRm)) hasChargeForRoomDay.add(`${linkedRm}|${cd}`);
+
+    chargeRevByDay.set(cd, (chargeRevByDay.get(cd) ?? 0) + Number(c.amount ?? 0));
+  }
+
+  return dayList.map((d) => {
+    const seenStayKeys = new Set<string>();
+    const seenArrKeys = new Set<string>();
+    const seenDepKeys = new Set<string>();
+    const seenDayUseKeys = new Set<string>();
+    const seenOooKeys = new Set<string>();
+    const seenNoShowKeys = new Set<string>();
+
+    let arrRooms = 0;
+    let depRooms = 0;
+    let compRooms = 0;
+    let houseUse = 0;
+    let deductIndiv = 0;
+    const nonDedIndiv = 0;
+    let deductGroup = 0;
+    const nonDedGroup = 0;
+    let dayUseRooms = 0;
+    let noShowRooms = 0;
+    let oooRooms = 0;
+    let adlChl = 0;
+    let roomRevenue = chargeRevByDay.get(d) ?? 0;
+
+    // 1. OOO (state 3) and No-Show (state 4) from non-hidden reservations
+    for (const r of nonHiddenResList) {
+      const st = Number(r.state ?? 0);
+      const cin = extractYmd(r.cindate);
+      const cout = extractYmd(r.coutdate);
+      if (!cin) continue;
+
+      const resId = Number(r.id ?? 0);
+      const rm = String(r.roomno ?? "").trim();
+      const validRm = hasValidRoomNumber(rm);
+      const dedupeKey = validRm ? `rm:${rm}` : `res:${resId || Math.random()}`;
+
+      if (st === 3) {
+        const effCout = cout || addDaysYmd(cin, 1);
+        const onDay = cin === effCout ? d === cin : d >= cin && d < effCout;
+        if (onDay && !seenOooKeys.has(dedupeKey)) {
+          seenOooKeys.add(dedupeKey);
+          oooRooms += 1;
+        }
+      } else if (st === 4 && cin === d && !seenNoShowKeys.has(`res:${resId || dedupeKey}`)) {
+        seenNoShowKeys.add(`res:${resId || dedupeKey}`);
+        noShowRooms += 1;
+      }
+    }
+
+    // 2. Active confirmed stays, arrivals, departures, day use, segments, and pax
+    for (const r of sortedActive) {
+      const cin = extractYmd(r.cindate);
+      const cout = extractYmd(r.coutdate);
+      if (!cin || !cout) continue;
+
+      const resId = Number(r.id ?? 0);
+      const rm = String(r.roomno ?? "").trim();
+      const validRm = hasValidRoomNumber(rm);
+      const dedupeKey = validRm ? `rm:${rm}` : `res:${resId || Math.random()}`;
+
+      // Same-day check-in/out = Day Use
+      if (cin === cout) {
+        if (cin === d && !seenDayUseKeys.has(`res:${resId || dedupeKey}`)) {
+          seenDayUseKeys.add(`res:${resId || dedupeKey}`);
+          dayUseRooms += 1;
+        }
+        continue;
+      }
+
+      if (cin === d && !seenArrKeys.has(dedupeKey)) {
+        seenArrKeys.add(dedupeKey);
+        arrRooms += 1;
+      }
+      if (cout === d && !seenDepKeys.has(`dep:${resId || dedupeKey}`)) {
+        seenDepKeys.add(`dep:${resId || dedupeKey}`);
+        depRooms += 1;
+      }
+
+      // Overnight stay on date d
+      if (d < cin || d >= cout) continue;
+      if (seenStayKeys.has(dedupeKey)) continue;
+      seenStayKeys.add(dedupeKey);
+
+      const src = String(r.source ?? "").trim().toLowerCase();
+      const isComp = /\bcomp\b|complimentary/.test(src);
+      const isHouse = /house\s*use/.test(src);
+      const isGroup =
+        String(r.party ?? "").toLowerCase() === "true" || Number(r.party_id ?? 0) > 0;
+
+      if (isComp) compRooms += 1;
+      if (isHouse) houseUse += 1;
+      if (isGroup) deductGroup += 1;
+      else deductIndiv += 1;
+
+      adlChl += Math.max(0, Number(r.nadult ?? 0) + Number(r.nchild ?? 0));
+
+      // Fallback revenue from reservation avg_rate only when chargesdb lacks a roomRates row
+      const hasResChg = resId > 0 && hasChargeForResDay.has(`${resId}|${d}`);
+      const hasRoomChg = validRm && hasChargeForRoomDay.has(`${rm}|${d}`);
+      if (!hasResChg && !hasRoomChg && !isComp && !isHouse) {
+        roomRevenue += Number(r.avg_rate ?? 0);
+      }
+    }
+
+    const totalOcc = deductIndiv + nonDedIndiv + deductGroup + nonDedGroup;
+    const denominatorRooms = Math.max(
+      totalOcc,
+      Math.max(0, totalPhysicalRooms - oooRooms)
+    );
+    const occPct =
+      denominatorRooms > 0
+        ? Number(((totalOcc / denominatorRooms) * 100).toFixed(2))
+        : 0;
+    const roundedRev = Number(roomRevenue.toFixed(2));
+    const adr = totalOcc > 0 ? Number((roundedRev / totalOcc).toFixed(2)) : 0;
+
+    return {
+      section: d < today ? "History" : "Forecast",
+      date: d,
+      day_name: getYmdWeekdayShort(d),
+      total_occ: totalOcc,
+      arr_rooms: arrRooms,
+      comp_rooms: compRooms,
+      house_use: houseUse,
+      deduct_indiv: deductIndiv,
+      non_ded_indiv: nonDedIndiv,
+      deduct_group: deductGroup,
+      non_ded_group: nonDedGroup,
+      occ_pct: occPct,
+      room_revenue: roundedRev,
+      adr,
+      dep_rooms: depRooms,
+      day_use_rooms: dayUseRooms,
+      no_show_rooms: noShowRooms,
+      ooo_rooms: oooRooms,
+      adl_chl: adlChl,
+      available_rooms: denominatorRooms,
+      physical_rooms: totalPhysicalRooms,
+      today_ymd: today,
+      period_start: periodStart,
+      period_end: periodEnd,
+      nights: periodNights,
+    };
+  });
 }
 
 export function isOnlyGarbledQuestionMarks(val: string): boolean {
@@ -4162,6 +4469,50 @@ export const DEFAULT_REPORT_TEMPLATES: ReportTemplate[] = [
     groupBy: null,
     sortBy: null,
     chart: { type: "none", xField: "date", yField: "revenue", aggregation: "sum" },
+    kpis: [],
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  },
+  {
+    id: "tpl-history-forecast",
+    name: "History and Forecast",
+    description:
+      "OPERA-style daily History and Forecast breakdown showing Occupied Rooms, Arrivals, Departures, Individual vs Group segments, Comp, House Use, Occupancy %, Net Room Revenue, Average Rate (ADR), Day Use, No-Show, Out-of-Order (OOO), and Adults & Children.",
+    category: "Accounting & Audit",
+    dataset: "history_forecast",
+    propertyIds: [],
+    clientVisible: true,
+    dateField: "date",
+    defaultDatePreset: "history_forecast_30",
+    visibleColumns: [
+      "section",
+      "date",
+      "day_name",
+      "total_occ",
+      "arr_rooms",
+      "comp_rooms",
+      "house_use",
+      "deduct_indiv",
+      "non_ded_indiv",
+      "deduct_group",
+      "non_ded_group",
+      "occ_pct",
+      "room_revenue",
+      "adr",
+      "dep_rooms",
+      "day_use_rooms",
+      "no_show_rooms",
+      "ooo_rooms",
+      "adl_chl",
+    ],
+    columnAliases: {},
+    quickFilterFields: ["section", "day_name"],
+    calculatedFields: [],
+    filters: [],
+    filterLogic: "AND",
+    groupBy: null,
+    sortBy: null,
+    chart: { type: "none", xField: "date", yField: "room_revenue", aggregation: "sum" },
     kpis: [],
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",

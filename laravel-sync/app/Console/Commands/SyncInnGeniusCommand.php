@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\DB;
 class SyncInnGeniusCommand extends Command
 {
     protected $signature = 'pms:sync
-        {--mode=delta : delta | backfill | reconcile | full}
+        {--mode=delta : delta | backfill | reconcile | rolling | full}
         {--budget=45 : Max seconds per property meta sync (ignored for full)}
         {--property= : Optional single property id or code}';
 
@@ -22,7 +22,7 @@ class SyncInnGeniusCommand extends Command
         $budget = max(10, (int) $this->option('budget'));
         $target = trim((string) ($this->option('property') ?? ''));
 
-        if (!in_array($mode, ['delta', 'backfill', 'reconcile', 'full'], true)) {
+        if (!in_array($mode, ['delta', 'backfill', 'reconcile', 'rolling', 'full'], true)) {
             $this->error("Invalid mode: {$mode}");
             return self::FAILURE;
         }

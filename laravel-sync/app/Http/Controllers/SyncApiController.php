@@ -3,12 +3,15 @@
 namespace App\Http\Controllers;
 
 use App\Models\PmsProperty;
+use App\Services\HistoryForecastService;
 use App\Services\InnGeniusSyncService;
 use App\Services\RevenueAnalysisService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class SyncApiController extends Controller
 {
@@ -124,11 +127,30 @@ class SyncApiController extends Controller
         return response()->json(['ok' => true] + $service->build($prop, $startDate, $endDate));
     }
 
+    public function historyForecast(Request $request, HistoryForecastService $service): JsonResponse
+    {
+        if (!Schema::hasColumn('pms_reservations', 'party')) {
+            return response()->json(['error' => 'History & Forecast columns are not initialized yet.'], 503);
+        }
+        $propertyId = trim((string) $request->query('propertyId', ''));
+        if ($propertyId === '') {
+            return response()->json(['error' => 'propertyId is required.'], 400);
+        }
+        $prop = PmsProperty::find($propertyId);
+        if (!$prop) {
+            return response()->json(['error' => 'Property not synced yet on Laravel backend.'], 404);
+        }
+
+        $startDate = $request->query('startDate') ?: null;
+        $endDate = $request->query('endDate') ?: null;
+        return response()->json(['ok' => true] + $service->build($prop, $startDate, $endDate));
+    }
+
     public function triggerSync(Request $request, InnGeniusSyncService $sync): JsonResponse
     {
         $propertyId = trim((string) $request->input('propertyId', ''));
         $mode = (string) $request->input('mode', 'delta');
-        if (!in_array($mode, ['delta', 'backfill', 'reconcile'], true)) {
+        if (!in_array($mode, ['delta', 'backfill', 'reconcile', 'rolling'], true)) {
             $mode = 'delta';
         }
         $prop = PmsProperty::find($propertyId);
@@ -143,23 +165,25 @@ class SyncApiController extends Controller
 
     /**
      * HTTP-safe cron endpoint for external schedulers (e.g., cron-job.org).
-     * Processes one incomplete hotel (backfill) or runs fast delta sync across enabled hotels
+     * Processes one incomplete hotel (backfill) or runs fast delta + rolling reconcile across enabled hotels
      * within a safe HTTP time budget.
      */
     public function cronSync(Request $request, InnGeniusSyncService $sync): JsonResponse
     {
         @set_time_limit(90);
+
         $mode = (string) $request->query('mode', 'auto');
-        if (!in_array($mode, ['auto', 'delta', 'backfill', 'reconcile'], true)) {
+        if (!in_array($mode, ['auto', 'delta', 'backfill', 'reconcile', 'rolling'], true)) {
             $mode = 'auto';
         }
 
-        $lock = \Illuminate\Support\Facades\Cache::lock('pms_http_cron_sync', 90);
+        $lock = Cache::lock('pms_http_cron_sync', 90);
         if (!$lock->get()) {
             return response()->json(['ok' => true, 'skipped' => true, 'reason' => 'already_running']);
         }
 
         try {
+            $sync->ensureExtendedReservationSchema();
             $results = [];
             $startedAt = microtime(true);
 
@@ -171,16 +195,16 @@ class SyncApiController extends Controller
                         $q->where('res_reached_end', false)
                             ->orWhere('chg_reached_end', false);
                     })
-                    ->orderByRaw('COALESCE(chg_last_synced_at, res_last_synced_at, "1970-01-01 00:00:00") ASC')
+                    ->orderByRaw('COALESCE(res_last_synced_at, chg_last_synced_at, "1970-01-01 00:00:00") ASC')
                     ->first();
 
                 if ($pending) {
                     if (!$pending->res_reached_end) {
-                        $results[] = $sync->syncMeta($pending, 'reservationdetaileddb', 'backfill', 20);
+                        $results[] = $sync->syncMeta($pending, 'reservationdetaileddb', 'backfill', 28);
                     }
                     $elapsed = microtime(true) - $startedAt;
                     if (!$pending->chg_reached_end && $elapsed < 22) {
-                        $results[] = $sync->syncMeta($pending, 'chargesdb', 'backfill', 22);
+                        $results[] = $sync->syncMeta($pending, 'chargesdb', 'backfill', 20);
                     }
                     DB::table('pms_sync_logs')->where('created_at', '<', now()->subDays(7))->delete();
                     return response()->json([
@@ -192,30 +216,48 @@ class SyncApiController extends Controller
                 }
             }
 
-            // Reconcile mode: refresh recent reservation statuses (Cancel / No-Show / Blocked)
-            if ($mode === 'reconcile') {
+            // Explicit reconcile or rolling pass
+            if ($mode === 'reconcile' || $mode === 'rolling') {
                 $target = PmsProperty::query()
                     ->where('enabled', true)
                     ->orderByRaw('COALESCE(res_last_synced_at, "1970-01-01 00:00:00") ASC')
                     ->first();
                 if ($target) {
-                    $results[] = $sync->syncMeta($target, 'reservationdetaileddb', 'reconcile', 30);
+                    $results[] = $sync->syncMeta($target, 'reservationdetaileddb', $mode, 18);
+                    if ($mode === 'rolling' && (microtime(true) - $startedAt) < 22) {
+                        $results[] = $sync->syncMeta($target, 'chargesdb', 'rolling', 18);
+                    }
                 }
-                return response()->json(['ok' => true, 'mode' => 'reconcile', 'results' => $results]);
+                return response()->json(['ok' => true, 'mode' => $mode, 'results' => $results]);
             }
 
-            // Delta mode (or auto once every hotel reached 100% history): quick head sync of all hotels
+            // Delta + rolling pass once every hotel reached 100% history
             $props = PmsProperty::query()->where('enabled', true)->orderBy('code')->get();
             foreach ($props as $prop) {
-                if ((microtime(true) - $startedAt) > 35) {
+                if ((microtime(true) - $startedAt) > 20) {
                     break;
                 }
-                $results[] = $sync->syncMeta($prop, 'reservationdetaileddb', 'delta', 10);
-                $results[] = $sync->syncMeta($prop, 'chargesdb', 'delta', 10);
+                $results[] = $sync->syncMeta($prop, 'reservationdetaileddb', 'delta', 8);
+                $results[] = $sync->syncMeta($prop, 'chargesdb', 'delta', 8);
             }
+
+            // Continuously sweep 1 hotel's older pages per tick so edited rates & late status changes stay fresh
+            if ($mode === 'auto' && $props->isNotEmpty() && (microtime(true) - $startedAt) < 26) {
+                $idxKey = 'pms_cron_rolling_prop_idx';
+                $idx = ((int) Cache::get($idxKey, 0)) % $props->count();
+                Cache::put($idxKey, ($idx + 1) % $props->count(), now()->addDays(7));
+                $sweepProp = $props->values()->get($idx);
+                if ($sweepProp) {
+                    $results[] = $sync->syncMeta($sweepProp, 'reservationdetaileddb', 'rolling', 10);
+                    if ((microtime(true) - $startedAt) < 32) {
+                        $results[] = $sync->syncMeta($sweepProp, 'chargesdb', 'rolling', 10);
+                    }
+                }
+            }
+
             DB::table('pms_sync_logs')->where('created_at', '<', now()->subDays(7))->delete();
 
-            return response()->json(['ok' => true, 'mode' => 'delta', 'results' => $results]);
+            return response()->json(['ok' => true, 'mode' => 'delta+rolling', 'results' => $results]);
         } finally {
             optional($lock)->release();
         }

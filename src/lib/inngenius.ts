@@ -6,6 +6,7 @@ import {
   buildCombinedLedgerRows,
   buildCombinedReservationRows,
   buildCombinedShiftRows,
+  buildHistoryForecastRows,
   buildNightAuditRows,
   buildPosCheckRows,
   buildRevenueAnalysisRows,
@@ -22,6 +23,7 @@ import {
   mergeProductSheetOntoCatalogRows,
 } from "@/lib/product-sheet";
 import {
+  fetchHistoryForecastFromSyncBackend,
   fetchRevenueAnalysisFromSyncBackend,
   isSyncBackendConfigured,
 } from "@/lib/sync-client";
@@ -861,14 +863,14 @@ async function fetchDeepRevenueRawDataset(options: {
   };
 }
 
-  if (dataset === "revenue_analysis") {
+  if (dataset === "revenue_analysis" || dataset === "history_forecast") {
     const safeStart = startDate || endDate;
     const resRes = await fetchDeepRevenueRawDataset({
       property,
       dataset: "reservationdetaileddb",
       authHeader,
       stopStartDate: safeStart ? addDaysYmd(safeStart, -180) : undefined,
-      maxPages: 25,
+      maxPages: 30,
       batchSize: 3,
       forceRefresh,
     });
@@ -877,12 +879,16 @@ async function fetchDeepRevenueRawDataset(options: {
       dataset: "chargesdb",
       authHeader,
       stopStartDate: safeStart ? addDaysYmd(safeStart, -180) : undefined,
-      maxPages: 35,
+      maxPages: 40,
       batchSize: 3,
       forceRefresh,
     });
 
-    const rows = buildRevenueAnalysisRows({
+    const builder =
+      dataset === "history_forecast"
+        ? buildHistoryForecastRows
+        : buildRevenueAnalysisRows;
+    const rows = builder({
       reservations: resRes.rows,
       charges: chargesRes.rows,
       hiddenRoomTypes: property.hiddenRoomTypes,
@@ -954,13 +960,15 @@ export async function fetchPropertyDataset(options: {
     forceRefresh = false,
   } = options;
 
-  // Use synced Laravel + MySQL backend when configured for instant, 100% exact Revenue Analysis
-  if (dataset === "revenue_analysis" && isSyncBackendConfigured()) {
-    const synced = await fetchRevenueAnalysisFromSyncBackend({
-      property,
-      startDate,
-      endDate,
-    });
+  // Use synced Laravel + MySQL backend when configured for instant, 100% exact reports
+  if (
+    (dataset === "revenue_analysis" || dataset === "history_forecast") &&
+    isSyncBackendConfigured()
+  ) {
+    const synced =
+      dataset === "history_forecast"
+        ? await fetchHistoryForecastFromSyncBackend({ property, startDate, endDate })
+        : await fetchRevenueAnalysisFromSyncBackend({ property, startDate, endDate });
     if (synced) {
       return {
         rows: synced.rows,

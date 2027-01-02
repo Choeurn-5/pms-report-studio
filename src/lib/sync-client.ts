@@ -33,14 +33,17 @@ export interface SyncBackendRevenueResponse {
   };
 }
 
-export async function fetchRevenueAnalysisFromSyncBackend(params: {
-  property: PropertyConfig;
-  startDate?: string;
-  endDate?: string;
-}): Promise<SyncBackendRevenueResponse | null> {
+async function fetchSyncedReport(
+  endpoint: "/api/reports/revenue-analysis" | "/api/reports/history-forecast",
+  params: {
+    property: PropertyConfig;
+    startDate?: string;
+    endDate?: string;
+  }
+): Promise<SyncBackendRevenueResponse | null> {
   if (!isSyncBackendConfigured()) return null;
 
-  const url = new URL(`${getSyncBaseUrl()}/api/reports/revenue-analysis`);
+  const url = new URL(`${getSyncBaseUrl()}${endpoint}`);
   url.searchParams.set("propertyId", params.property.id);
   if (params.startDate) url.searchParams.set("startDate", params.startDate);
   if (params.endDate) url.searchParams.set("endDate", params.endDate);
@@ -62,6 +65,22 @@ export async function fetchRevenueAnalysisFromSyncBackend(params: {
   } catch {
     return null;
   }
+}
+
+export async function fetchRevenueAnalysisFromSyncBackend(params: {
+  property: PropertyConfig;
+  startDate?: string;
+  endDate?: string;
+}): Promise<SyncBackendRevenueResponse | null> {
+  return fetchSyncedReport("/api/reports/revenue-analysis", params);
+}
+
+export async function fetchHistoryForecastFromSyncBackend(params: {
+  property: PropertyConfig;
+  startDate?: string;
+  endDate?: string;
+}): Promise<SyncBackendRevenueResponse | null> {
+  return fetchSyncedReport("/api/reports/history-forecast", params);
 }
 
 export async function pushPropertyToSyncBackend(

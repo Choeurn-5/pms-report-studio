@@ -152,6 +152,11 @@ export function resolveDatePreset(
         startDate: formatYmd({ year: parsed.year, month: 1, day: 1 }),
         endDate: today,
       };
+    case "history_forecast_30":
+      return {
+        startDate: addDaysYmd(today, -14),
+        endDate: addDaysYmd(today, 15),
+      };
     case "all":
     case "custom":
     default:

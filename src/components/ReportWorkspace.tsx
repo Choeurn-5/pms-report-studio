@@ -29,6 +29,7 @@ import { AppShell } from "@/components/AppShell";
 import { BreakfastBreakdownView } from "@/components/BreakfastBreakdownView";
 import { CustomizeModal } from "@/components/CustomizeModal";
 import { DateRangePicker } from "@/components/DateRangePicker";
+import { HistoryForecastView } from "@/components/HistoryForecastView";
 import { NightAuditReportView } from "@/components/NightAuditReportView";
 import { PosCheckReportView } from "@/components/PosCheckReportView";
 import { ReportCharts } from "@/components/ReportCharts";
@@ -61,6 +62,8 @@ import {
   exportReportJson,
   exportReportPdf,
   exportReportXlsx,
+  exportHistoryForecastPdf,
+  exportHistoryForecastXlsx,
   exportRevenueAnalysisPdf,
   exportRevenueAnalysisXlsx,
   type ExportPayload,
@@ -182,6 +185,7 @@ const FACET_FIELDS: Record<DatasetKey, string[]> = {
     "roomtype",
   ],
   revenue_analysis: ["section", "room_type", "day_name"],
+  history_forecast: ["section", "day_name"],
   paymentsdb: [
     "paytype",
     "paymenttype",
@@ -250,6 +254,8 @@ export function ReportWorkspace({
 
   // Active report working config
   const [dataset, setDataset] = useState<DatasetKey>("pos_checks");
+  const isDateOnlyFilter =
+    dataset === "revenue_analysis" || dataset === "history_forecast";
   const [reportName, setReportName] = useState<string>(
     "POS Check Detail (Bills per Day)"
   );
@@ -996,6 +1002,7 @@ export function ReportWorkspace({
       else if (dataset === "night_audit") exportNightAuditXlsx(payload);
       else if (dataset === "breakfast_breakdown") exportBreakfastXlsx(payload);
       else if (dataset === "revenue_analysis") exportRevenueAnalysisXlsx(payload);
+      else if (dataset === "history_forecast") exportHistoryForecastXlsx(payload);
       else exportReportXlsx(payload);
     } else if (format === "csv") exportReportDelimited(payload, "csv");
     else if (format === "tsv") exportReportDelimited(payload, "tsv");
@@ -1005,6 +1012,7 @@ export function ReportWorkspace({
       else if (dataset === "night_audit") exportNightAuditPdf(payload);
       else if (dataset === "breakfast_breakdown") exportBreakfastPdf(payload);
       else if (dataset === "revenue_analysis") exportRevenueAnalysisPdf(payload);
+      else if (dataset === "history_forecast") exportHistoryForecastPdf(payload);
       else exportReportPdf(payload);
     }
   };
@@ -1615,7 +1623,7 @@ export function ReportWorkspace({
                   {dateRangeLabel}
                 </span>
 
-                {dataset !== "pos_checks" && dataset !== "revenue_analysis" && (
+                {dataset !== "pos_checks" && !isDateOnlyFilter && (
                   <button
                     type="button"
                     aria-expanded={filtersPanelOpen}
@@ -1653,7 +1661,7 @@ export function ReportWorkspace({
 
             {/* Active Filter Chips when Filter Panel is Collapsed */}
             {dataset !== "pos_checks" &&
-              dataset !== "revenue_analysis" &&
+              !isDateOnlyFilter &&
               !filtersPanelOpen &&
               (activeFacetEntries.length > 0 ||
                 quickRules.length > 0 ||
@@ -1726,8 +1734,8 @@ export function ReportWorkspace({
                 </div>
               )}
 
-            {/* Filter Bar (date-only on Revenue Analysis; streamlined on POS Check Detail; collapsible on other reports) */}
-            {(filtersPanelOpen || dataset === "pos_checks" || dataset === "revenue_analysis") && (
+            {/* Filter Bar (date-only on Revenue Analysis & History/Forecast; streamlined on POS Check Detail; collapsible on other reports) */}
+            {(filtersPanelOpen || dataset === "pos_checks" || isDateOnlyFilter) && (
               <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/75 p-3 sm:p-3.5 space-y-3">
                 {/* Row 1: Date Range + Reset */}
                 <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2.5">
@@ -1743,7 +1751,7 @@ export function ReportWorkspace({
                     }}
                   />
 
-                  {dataset !== "revenue_analysis" &&
+                  {!isDateOnlyFilter &&
                     (activeFacetEntries.length > 0 ||
                       quickRules.length > 0 ||
                       searchQuery.trim().length > 0) && (
@@ -1764,7 +1772,7 @@ export function ReportWorkspace({
                 </div>
 
                 {/* Row 2: Quick Search + Category Facet Dropdowns */}
-                {dataset !== "revenue_analysis" && (
+                {!isDateOnlyFilter && (
                 <div
                   className={`grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-[var(--border-subtle)] ${
                     dataset === "pos_checks"
@@ -1814,7 +1822,7 @@ export function ReportWorkspace({
                 )}
 
                 {/* Row 3: Custom Column / Amount Condition Builder */}
-                {dataset !== "pos_checks" && dataset !== "revenue_analysis" && (
+                {dataset !== "pos_checks" && !isDateOnlyFilter && (
                 <div className="pt-2 border-t border-[var(--border-subtle)] space-y-2">
                   <div className="flex flex-col sm:flex-row sm:items-center gap-2 text-xs">
                     <span className="text-[11px] font-semibold text-[var(--text-secondary)] shrink-0">
@@ -2210,6 +2218,14 @@ export function ReportWorkspace({
                 });
                 setRawRows(cached.rows);
               }}
+            />
+          ) : dataset === "history_forecast" && !groupBy ? (
+            <HistoryForecastView
+              rows={filteredRows}
+              propertyName={selectedProperty?.name || ""}
+              currency={selectedProperty?.currency || "USD"}
+              truncated={fetchMeta?.truncated}
+              pagesFetched={fetchMeta?.pagesFetched}
             />
           ) : dataset === "night_audit" && !groupBy ? (
             <NightAuditReportView

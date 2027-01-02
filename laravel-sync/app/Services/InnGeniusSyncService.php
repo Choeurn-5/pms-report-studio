@@ -3,13 +3,46 @@
 namespace App\Services;
 
 use App\Models\PmsProperty;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Schema;
 
 class InnGeniusSyncService
 {
     private const PAGE_SIZE = 200;
+
+    private static bool $schemaChecked = false;
+
+    /**
+     * Automatically ensures History & Forecast reservation columns exist even on
+     * cPanel hosts without SSH/terminal access, and queues reservation re-backfill once.
+     */
+    public function ensureExtendedReservationSchema(): void
+    {
+        if (self::$schemaChecked) {
+            return;
+        }
+        self::$schemaChecked = true;
+
+        if (!Schema::hasColumn('pms_reservations', 'party')) {
+            Schema::table('pms_reservations', function (Blueprint $table) {
+                $table->boolean('party')->default(false)->after('avg_rate');
+                $table->unsignedBigInteger('party_id')->default(0)->after('party');
+                $table->string('source', 120)->default('')->after('party_id');
+                $table->unsignedSmallInteger('nadult')->default(0)->after('source');
+                $table->unsignedSmallInteger('nchild')->default(0)->after('nadult');
+            });
+
+            // Non-destructive re-upsert of existing reservations to populate party/source/pax
+            DB::table('pms_properties')->update([
+                'res_reached_end' => false,
+                'res_backfill_page' => 0,
+            ]);
+        }
+    }
 
     private function extractYmd(mixed $raw): ?string
     {
@@ -27,6 +60,15 @@ class InnGeniusSyncService
             return sprintf('%04d-%02d-%02d', (int) $m[3], (int) $m[1], (int) $m[2]);
         }
         return null;
+    }
+
+    private function toBoolFlag(mixed $raw): bool
+    {
+        if (is_bool($raw)) {
+            return $raw;
+        }
+        $v = strtolower(trim((string) $raw));
+        return $v === 'true' || $v === '1' || $v === 'yes';
     }
 
     private function buildUrl(PmsProperty $property, string $meta, int $page): string
@@ -120,7 +162,6 @@ class InnGeniusSyncService
      */
     private function persistPage(PmsProperty $property, string $meta, array $rawRows): array
     {
-        // Preserve raw row count so page-size check stays accurate even if rows have empty values
         $rawCount = count($rawRows);
         $reachedEnd = $rawCount < self::PAGE_SIZE;
         $minId = PHP_INT_MAX;
@@ -152,6 +193,11 @@ class InnGeniusSyncService
                     'cindate' => $this->extractYmd($d['cindate'] ?? null),
                     'coutdate' => $this->extractYmd($d['coutdate'] ?? null),
                     'avg_rate' => round((float) ($d['avg_rate'] ?? 0), 2),
+                    'party' => $this->toBoolFlag($d['party'] ?? false),
+                    'party_id' => max(0, (int) ($d['party_id'] ?? 0)),
+                    'source' => mb_substr(trim((string) ($d['source'] ?? '')), 0, 120),
+                    'nadult' => max(0, min(65000, (int) ($d['nadult'] ?? 0))),
+                    'nchild' => max(0, min(65000, (int) ($d['nchild'] ?? 0))),
                     'created_day' => $createdDay,
                     'updated_at' => $now,
                 ];
@@ -160,7 +206,21 @@ class InnGeniusSyncService
                 DB::table('pms_reservations')->upsert(
                     array_values($batch),
                     ['property_id', 'res_id'],
-                    ['state', 'roomtype', 'roomno', 'cindate', 'coutdate', 'avg_rate', 'created_day', 'updated_at']
+                    [
+                        'state',
+                        'roomtype',
+                        'roomno',
+                        'cindate',
+                        'coutdate',
+                        'avg_rate',
+                        'party',
+                        'party_id',
+                        'source',
+                        'nadult',
+                        'nchild',
+                        'created_day',
+                        'updated_at',
+                    ]
                 );
             }
             return [
@@ -172,8 +232,11 @@ class InnGeniusSyncService
             ];
         }
 
-        // chargesdb: store roomRates and track watermarks across all raw rows on the page
+        // chargesdb: store roomRates with STABLE identity hash so edited amount/tax/product overwrites cleanly
         $batch = [];
+        $incomingChargeIds = [];
+        $expectedKeyByTuple = [];
+
         foreach ($rawRows as $d) {
             if (!is_array($d)) {
                 continue;
@@ -194,15 +257,20 @@ class InnGeniusSyncService
             }
 
             $folioitemId = (int) ($d['folioitem_id'] ?? 0);
-            $taxId = isset($d['tax_id']) ? (string) $d['tax_id'] : '';
+            $taxId = isset($d['tax_id']) && trim((string) $d['tax_id']) !== '' ? mb_substr(trim((string) $d['tax_id']), 0, 64) : null;
             $amount = round((float) ($d['amount'] ?? 0), 4);
             $tax = trim((string) ($d['tax'] ?? 'None'));
             if ($tax === '') $tax = 'None';
             $product = trim((string) ($d['product'] ?? 'Unspecified'));
             if ($product === '') $product = 'Unspecified';
 
-            $rawKey = "{$chgId}|{$typeofcharge}|{$taxId}|{$folioitemId}|{$amount}|{$tax}|{$product}";
-            $hashKey = hash('sha256', $rawKey);
+            $tuple = "{$chgId}|{$typeofcharge}|" . ($taxId ?? '') . "|{$folioitemId}";
+            $hashKey = hash('sha256', $tuple);
+
+            if ($chgId > 0) {
+                $incomingChargeIds[$chgId] = true;
+                $expectedKeyByTuple[$tuple] = $hashKey;
+            }
 
             $batch[$hashKey] = [
                 'property_id' => $property->id,
@@ -210,7 +278,7 @@ class InnGeniusSyncService
                 'charge_id' => $chgId,
                 'reservation_id' => (int) ($d['reservation_id'] ?? 0),
                 'folioitem_id' => $folioitemId,
-                'tax_id' => $taxId !== '' ? mb_substr($taxId, 0, 64) : null,
+                'tax_id' => $taxId,
                 'typeofcharge' => mb_substr($typeofcharge, 0, 64),
                 'chargedate' => $this->extractYmd($d['chargedate'] ?? null),
                 'created_day' => $createdDay,
@@ -222,6 +290,25 @@ class InnGeniusSyncService
         }
 
         if (!empty($batch)) {
+            if (!empty($incomingChargeIds)) {
+                $existingRows = DB::table('pms_charges')
+                    ->where('property_id', $property->id)
+                    ->whereIn('charge_id', array_keys($incomingChargeIds))
+                    ->select(['id', 'charge_id', 'typeofcharge', 'tax_id', 'folioitem_id', 'charge_key'])
+                    ->get();
+
+                $staleIds = [];
+                foreach ($existingRows as $ex) {
+                    $exTuple = "{$ex->charge_id}|{$ex->typeofcharge}|" . ($ex->tax_id ?? '') . "|{$ex->folioitem_id}";
+                    if (isset($expectedKeyByTuple[$exTuple]) && $ex->charge_key !== $expectedKeyByTuple[$exTuple]) {
+                        $staleIds[] = $ex->id;
+                    }
+                }
+                if (!empty($staleIds)) {
+                    DB::table('pms_charges')->whereIn('id', $staleIds)->delete();
+                }
+            }
+
             DB::table('pms_charges')->upsert(
                 array_values($batch),
                 ['property_id', 'charge_key'],
@@ -239,10 +326,13 @@ class InnGeniusSyncService
     }
 
     /**
-     * Sync one meta dataset for a property in mode: delta | backfill | reconcile | full.
+     * Sync one meta dataset for a property in mode: delta | backfill | reconcile | rolling | full.
      */
     public function syncMeta(PmsProperty $property, string $meta, string $mode = 'delta', int $budgetSeconds = 45): array
     {
+        $this->ensureExtendedReservationSchema();
+        $property->refresh();
+
         $prefix = $meta === 'reservationdetaileddb' ? 'res' : 'chg';
         $highestIdCol = "{$prefix}_highest_id";
         $oldestCol = "{$prefix}_oldest_created";
@@ -255,17 +345,31 @@ class InnGeniusSyncService
         $reconcilePages = max(1, (int) config('pms_sync.reconcile_pages', env('INNGENIUS_RECONCILE_PAGES', 15)));
 
         $prevHighestId = (int) $property->{$highestIdCol};
+        $rollingCursorKey = "pms_rolling_cursor:{$property->id}:{$meta}";
+        $rollingStartKey = "pms_rolling_started:{$property->id}:{$meta}";
+        $rollingSeenKey = "pms_rolling_seen:{$property->id}:{$meta}";
         $startPage = 0;
+
         if ($mode === 'backfill') {
             if ($property->{$reachedCol}) {
                 return ['skipped' => true, 'reason' => 'already_complete'];
             }
             $startPage = max(0, ((int) $property->{$backfillPageCol}) - 2);
+        } elseif ($mode === 'rolling') {
+            $startPage = max(0, (int) Cache::get($rollingCursorKey, 0));
+            if ($startPage === 0 || !Cache::has($rollingStartKey)) {
+                $startPage = 0;
+                Cache::put($rollingCursorKey, 0, now()->addDays(7));
+                Cache::put($rollingStartKey, now()->subSeconds(5)->toDateTimeString(), now()->addDays(7));
+                Cache::put($rollingSeenKey, 0, now()->addDays(7));
+            }
         }
 
         $pagesFetched = 0;
         $rowsUpserted = 0;
+        $prunedRows = 0;
         $reachedEnd = (bool) $property->{$reachedCol};
+        $wrappedRolling = false;
         $error = null;
         $page = $startPage;
 
@@ -278,11 +382,19 @@ class InnGeniusSyncService
                 if ($mode === 'reconcile' && $pagesFetched >= $reconcilePages) {
                     break;
                 }
+                if ($mode === 'rolling' && $pagesFetched >= 12) {
+                    break;
+                }
 
                 $rawRows = $this->fetchPage($property, $meta, $page);
                 $pagesFetched++;
                 $stats = $this->persistPage($property, $meta, $rawRows);
                 $rowsUpserted += $stats['upserted'];
+
+                if ($mode === 'rolling') {
+                    $totalSeen = ((int) Cache::get($rollingSeenKey, 0)) + $stats['upserted'];
+                    Cache::put($rollingSeenKey, $totalSeen, now()->addDays(7));
+                }
 
                 if ($stats['max_id'] > (int) $property->{$highestIdCol}) {
                     $property->{$highestIdCol} = $stats['max_id'];
@@ -298,6 +410,23 @@ class InnGeniusSyncService
                 }
 
                 if ($stats['reached_end']) {
+                    if ($mode === 'rolling') {
+                        $sweepStart = Cache::get($rollingStartKey);
+                        $totalSeen = (int) Cache::get($rollingSeenKey, 0);
+                        $table = $meta === 'reservationdetaileddb' ? 'pms_reservations' : 'pms_charges';
+                        $existingCount = (int) DB::table($table)->where('property_id', $property->id)->count();
+                        if ($sweepStart && $existingCount > 0 && $totalSeen >= (int) floor($existingCount * 0.5)) {
+                            $prunedRows = DB::table($table)
+                                ->where('property_id', $property->id)
+                                ->where('updated_at', '<', $sweepStart)
+                                ->delete();
+                        }
+                        Cache::forget($rollingStartKey);
+                        Cache::forget($rollingSeenKey);
+                        Cache::put($rollingCursorKey, 0, now()->addDays(7));
+                        $wrappedRolling = true;
+                        break;
+                    }
                     $reachedEnd = true;
                     $property->{$reachedCol} = true;
                     $property->save();
@@ -311,6 +440,10 @@ class InnGeniusSyncService
                 $property->save();
                 $page++;
 
+                if ($mode === 'rolling') {
+                    Cache::put($rollingCursorKey, $page, now()->addDays(7));
+                }
+
                 if ($delayMs > 0) {
                     usleep($delayMs * 1000);
                 }
@@ -322,6 +455,7 @@ class InnGeniusSyncService
             $error = $e->getMessage();
         }
 
+        $effectiveEnd = $mode === 'rolling' ? $wrappedRolling : $reachedEnd;
         $durationMs = (int) round((microtime(true) - $startedAt) * 1000);
         DB::table('pms_sync_logs')->insert([
             'property_id' => $property->id,
@@ -329,7 +463,7 @@ class InnGeniusSyncService
             'mode' => $mode,
             'pages_fetched' => $pagesFetched,
             'rows_upserted' => $rowsUpserted,
-            'reached_end' => $reachedEnd,
+            'reached_end' => $effectiveEnd,
             'error' => $error,
             'duration_ms' => $durationMs,
             'created_at' => now(),
@@ -339,9 +473,11 @@ class InnGeniusSyncService
             'property_id' => $property->id,
             'meta' => $meta,
             'mode' => $mode,
+            'start_page' => $startPage,
             'pages_fetched' => $pagesFetched,
             'rows_upserted' => $rowsUpserted,
-            'reached_end' => $reachedEnd,
+            'pruned_rows' => $prunedRows,
+            'reached_end' => $effectiveEnd,
             'error' => $error,
             'duration_ms' => $durationMs,
         ];

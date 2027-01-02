@@ -20,6 +20,11 @@ import {
   formatRevSlashDate,
   parseRevenueAnalysisRows,
 } from "@/components/RevenueAnalysisView";
+import {
+  buildHistoryForecastPdfDoc,
+  formatHfMmDdYy,
+  parseHistoryForecastRows,
+} from "@/lib/history-forecast";
 import type { ColumnType, NormalizedRow } from "@/types/pms";
 
 export interface ExportColumn {
@@ -1705,5 +1710,136 @@ export function exportRevenueAnalysisPdf(payload: ExportPayload) {
 
   doc.save(
     safeFileName(`${payload.propertyCode}-Revenue-Analysis-${data.periodStart}`, "pdf")
+  );
+}
+
+export function exportHistoryForecastXlsx(payload: ExportPayload) {
+  const wb = XLSX.utils.book_new();
+  const data = parseHistoryForecastRows(payload.rows);
+
+  const summarySheet = XLSX.utils.aoa_to_sheet([
+    [payload.propertyName, "", "History and Forecast"],
+    ["From Date", formatHfMmDdYy(data.periodStart)],
+    ["To Date", formatHfMmDdYy(data.periodEnd)],
+    ["As of Date", formatHfMmDdYy(data.todayYmd)],
+    ["Physical Rooms", data.physicalRooms],
+    ["Nights", data.nights],
+    ["Total Occupied Nights", data.grandTotals.totalOcc],
+    ["History Occupied", data.historyTotals.totalOcc],
+    ["Forecast Occupied", data.forecastTotals.totalOcc],
+    ["Occupancy % (Excl. OOO)", `${data.grandTotals.occPct.toFixed(2)}%`],
+    ["Net Room Revenue", data.grandTotals.roomRevenue],
+    ["Average Rate (ADR)", data.grandTotals.adr],
+  ]);
+  summarySheet["!cols"] = [{ wch: 24 }, { wch: 18 }, { wch: 22 }];
+  XLSX.utils.book_append_sheet(wb, summarySheet, "Summary");
+
+  const header = [
+    "Section",
+    "Date",
+    "Day",
+    "Total Occ.",
+    "Arr. Rooms",
+    "Comp. Rooms",
+    "House Use",
+    "Deduct Indiv.",
+    "Non-Ded. Indiv.",
+    "Deduct Group",
+    "Non-Ded. Group",
+    "Occ.%",
+    "Room Revenue",
+    "Average Rate",
+    "Dep. Rooms",
+    "Day Use Rooms",
+    "No Show Rooms",
+    "OOO Rooms",
+    "Adl. & Chl.",
+  ];
+  const toRow = (
+    sec: string,
+    d: string,
+    day: string,
+    t: {
+      totalOcc: number;
+      arrRooms: number;
+      compRooms: number;
+      houseUse: number;
+      deductIndiv: number;
+      nonDedIndiv: number;
+      deductGroup: number;
+      nonDedGroup: number;
+      occPct: number;
+      roomRevenue: number;
+      adr: number;
+      depRooms: number;
+      dayUseRooms: number;
+      noShowRooms: number;
+      oooRooms: number;
+      adlChl: number;
+    }
+  ) => [
+    sec,
+    d,
+    day,
+    t.totalOcc,
+    t.arrRooms,
+    t.compRooms,
+    t.houseUse,
+    t.deductIndiv,
+    t.nonDedIndiv,
+    t.deductGroup,
+    t.nonDedGroup,
+    `${t.occPct.toFixed(2)}%`,
+    t.roomRevenue,
+    t.adr,
+    t.depRooms,
+    t.dayUseRooms,
+    t.noShowRooms,
+    t.oooRooms,
+    t.adlChl,
+  ];
+
+  const rowsAoa: (string | number)[][] = [header];
+  if (data.historyRows.length > 0) {
+    for (const r of data.historyRows) {
+      rowsAoa.push(toRow("History", r.dateShort, r.dayName, r));
+    }
+    rowsAoa.push(toRow("Subtotal", "History Subtotal", `${data.historyTotals.nights}d`, data.historyTotals));
+  }
+  if (data.forecastRows.length > 0) {
+    for (const r of data.forecastRows) {
+      rowsAoa.push(toRow("Forecast", r.dateShort, r.dayName, r));
+    }
+    rowsAoa.push(toRow("Subtotal", "Forecast Subtotal", `${data.forecastTotals.nights}d`, data.forecastTotals));
+  }
+  rowsAoa.push(toRow("Total", "Grand Total", `${data.nights}d`, data.grandTotals));
+
+  const mainSheet = XLSX.utils.aoa_to_sheet(rowsAoa);
+  mainSheet["!cols"] = [
+    { wch: 10 }, { wch: 14 }, { wch: 6 }, { wch: 10 }, { wch: 10 },
+    { wch: 11 }, { wch: 10 }, { wch: 12 }, { wch: 13 }, { wch: 12 },
+    { wch: 13 }, { wch: 10 }, { wch: 14 }, { wch: 12 }, { wch: 10 },
+    { wch: 12 }, { wch: 12 }, { wch: 10 }, { wch: 10 },
+  ];
+  XLSX.utils.book_append_sheet(wb, mainSheet, "History and Forecast");
+
+  const out = XLSX.write(wb, { bookType: "xlsx", type: "array" });
+  const blob = new Blob([out], {
+    type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  });
+  triggerDownload(
+    blob,
+    safeFileName(`${payload.propertyCode}-History-Forecast-${data.periodStart}`, "xlsx")
+  );
+}
+
+export function exportHistoryForecastPdf(payload: ExportPayload) {
+  const data = parseHistoryForecastRows(payload.rows);
+  const doc = buildHistoryForecastPdfDoc({
+    propertyName: payload.propertyName,
+    rows: payload.rows,
+  });
+  doc.save(
+    safeFileName(`${payload.propertyCode}-History-Forecast-${data.periodStart}`, "pdf")
   );
 }

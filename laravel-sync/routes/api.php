@@ -10,6 +10,7 @@ Route::middleware([VerifySyncApiKey::class])->group(function () {
     Route::post('/properties/{id}/hidden-room-types', [SyncApiController::class, 'updateHiddenRoomTypes']);
     Route::delete('/properties/{id}', [SyncApiController::class, 'deleteProperty']);
     Route::get('/reports/revenue-analysis', [SyncApiController::class, 'revenueAnalysis']);
+    Route::get('/reports/history-forecast', [SyncApiController::class, 'historyForecast']);
     Route::post('/sync/trigger', [SyncApiController::class, 'triggerSync']);
     Route::match(['get', 'post'], '/cron/sync', [SyncApiController::class, 'cronSync']);
 });

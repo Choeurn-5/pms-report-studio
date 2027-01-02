@@ -2,6 +2,10 @@ import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import { DATASET_DEFINITIONS } from "@/lib/datasets";
 import { formatYmd, getTodayYmd, parseYmd, resolveDatePreset } from "@/lib/dates";
+import {
+  buildHistoryForecastPdfDoc,
+  parseHistoryForecastRows,
+} from "@/lib/history-forecast";
 import type {
   NormalizedRow,
   PropertyConfig,
@@ -667,6 +671,19 @@ export function buildServerReportPackage(input: {
       },
     });
 
+    pdfBuffer = Buffer.from(doc.output("arraybuffer"));
+  } else if (template.dataset === "history_forecast") {
+    const hf = parseHistoryForecastRows(rows);
+    metrics.push(
+      { label: "Total Occupied", value: `${hf.grandTotals.totalOcc} (Hist ${hf.historyTotals.totalOcc} / Fcast ${hf.forecastTotals.totalOcc})` },
+      { label: "Occupancy %", value: `${hf.grandTotals.occPct.toFixed(2)}%` },
+      { label: "Room Revenue", value: `${sym}${fmtMoney(hf.grandTotals.roomRevenue)}` },
+      { label: "Average Rate (ADR)", value: `${sym}${fmtMoney(hf.grandTotals.adr)}` }
+    );
+    const doc = buildHistoryForecastPdfDoc({
+      propertyName: property.name,
+      rows,
+    });
     pdfBuffer = Buffer.from(doc.output("arraybuffer"));
   } else {
     // Generic branded PDF for any future custom report template
