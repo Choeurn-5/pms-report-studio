@@ -305,7 +305,7 @@ export async function executeScheduleDelivery(
     startDate: range.startDate,
     endDate: range.endDate,
     dateField: template.dateField,
-    maxPages: 12,
+    maxPages: range.startDate ? 48 : 12,
     forceRefresh: true,
   });
 

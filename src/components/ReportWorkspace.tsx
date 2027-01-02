@@ -734,7 +734,7 @@ export function ReportWorkspace({
           startDate: startDate || undefined,
           endDate: endDate || undefined,
           dateField,
-          maxPages: 12,
+          maxPages: startDate ? 48 : 12,
           forceRefresh,
         }),
       });
@@ -2292,6 +2292,8 @@ export function ReportWorkspace({
                   currency={selectedProperty?.currency || "USD"}
                   propertyName={selectedProperty?.name || ""}
                   propertyCode={selectedProperty?.code || ""}
+                  truncated={fetchMeta?.truncated}
+                  pagesFetched={fetchMeta?.pagesFetched}
                 />
               )}
             </div>

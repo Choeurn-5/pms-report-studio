@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { CalendarDays, Printer, Receipt, X } from "lucide-react";
+import { AlertTriangle, CalendarDays, Printer, Receipt, X } from "lucide-react";
 import type { NormalizedRow } from "@/types/pms";
 
 export interface PosCheckGroup {
@@ -603,11 +603,15 @@ export function PosCheckReportView({
   currency,
   propertyName = "",
   propertyCode = "",
+  truncated = false,
+  pagesFetched,
 }: {
   rows: NormalizedRow[];
   currency: string;
   propertyName?: string;
   propertyCode?: string;
+  truncated?: boolean;
+  pagesFetched?: number;
 }) {
   const [selectedDay, setSelectedDay] = useState<string>("");
   const [activeTicket, setActiveTicket] = useState<PosCheckGroup | null>(null);
@@ -622,20 +626,36 @@ export function PosCheckReportView({
 
   const currencyPrefix = currency && currency !== "USD" ? `${currency} ` : "";
 
+  const truncatedBanner = truncated ? (
+    <div className="no-print rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2.5 text-left">
+      <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-500" />
+      <div>
+        <strong>Live scan limit reached</strong>
+        {typeof pagesFetched === "number" ? ` (${pagesFetched} pages fetched)` : ""}. InnGenius returns newest transactions first — older POS folios beyond the live scan cap on high-volume dates may not appear without cPanel MySQL POS sync.
+      </div>
+    </div>
+  ) : null;
+
   if (allGrouped.totalChecks === 0) {
     return (
-      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] py-14 px-6 text-center space-y-2">
-        <Receipt className="h-7 w-7 mx-auto text-[var(--text-muted)]" />
-        <p className="text-sm font-semibold">No POS folios found for this date range</p>
-        <p className="text-xs text-[var(--text-secondary)]">
-          Click <strong>Filter</strong> above to pick another date range (30D, YTD, or All) or increase Fetch Depth.
-        </p>
+      <div className="space-y-3">
+        {truncatedBanner}
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] py-14 px-6 text-center space-y-2">
+          <Receipt className="h-7 w-7 mx-auto text-[var(--text-muted)]" />
+          <p className="text-sm font-semibold">No POS folios found for this date range</p>
+          <p className="text-xs text-[var(--text-secondary)]">
+            {truncated
+              ? "Older transactions for this date fell beyond the live page cap. Try a more recent date or date range."
+              : "No POS bills or folio charges were recorded in InnGenius for the selected dates."}
+          </p>
+        </div>
       </div>
     );
   }
 
   return (
     <div className="space-y-3.5">
+      {truncatedBanner}
       {/* Daily Bills Count Summary Strip */}
       <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 sm:p-3.5 space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">

@@ -11,6 +11,8 @@ import { fetchPropertyDataset } from "@/lib/inngenius";
 import { readStore } from "@/lib/storage";
 import type { DatasetKey, PropertyConfig } from "@/types/pms";
 
+export const maxDuration = 60;
+
 export async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as {
@@ -108,7 +110,9 @@ export async function POST(req: NextRequest) {
       maxPages:
         body.dataset === "FullProductList"
           ? Math.max(body.maxPages ?? 12, 20)
-          : body.maxPages ?? 12,
+          : body.startDate
+            ? Math.max(body.maxPages ?? 12, 48)
+            : body.maxPages ?? 12,
       forceRefresh: Boolean(body.forceRefresh),
     });
 

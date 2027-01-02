@@ -126,7 +126,7 @@ async function fetchSinglePage(
     const url = buildInnGeniusUrl(baseUrl, pid, meta, page);
     let lastError: unknown;
 
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; attempt < 3; attempt++) {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), PAGE_FETCH_TIMEOUT_MS);
 
@@ -148,7 +148,7 @@ async function fetchSinglePage(
               // Gracefully serve last fresh page if InnGenius briefly rate-limits a live sync
               return existingCached.rows;
             }
-            if (attempt === 0) {
+            if (attempt < 2) {
               const retryAfterSec = Number(res.headers.get("retry-after") || "0");
               const waitMs = Math.min(12000, Math.max(2500, retryAfterSec * 1000));
               await new Promise((r) => setTimeout(r, waitMs));
@@ -186,7 +186,7 @@ async function fetchSinglePage(
         lastError = err;
         const msg = err instanceof Error ? err.message : "";
         const isTransient =
-          attempt === 0 &&
+          attempt < 2 &&
           (msg.includes("fetch failed") ||
             msg.includes("aborted") ||
             (err instanceof Error && err.name === "AbortError"));
@@ -220,6 +220,7 @@ async function fetchRawDataset(options: {
   stopDateField?: string;
   stopStartDate?: string;
   maxPages: number;
+  batchSize?: number;
   forceRefresh?: boolean;
 }): Promise<FetchDatasetResult> {
   const {
@@ -232,9 +233,10 @@ async function fetchRawDataset(options: {
     stopDateField,
     stopStartDate,
     maxPages,
+    batchSize = 3,
     forceRefresh = false,
   } = options;
-  const clampedMaxPages = Math.max(1, Math.min(30, maxPages));
+  const clampedMaxPages = Math.max(1, Math.min(60, maxPages));
   const rawCollected: Record<string, unknown>[] = [];
   let pagesFetched = 0;
   let truncated = false;
@@ -244,43 +246,62 @@ async function fetchRawDataset(options: {
   const effectiveStopField = stopDateField || activeDateField;
   const effectiveStopStart = stopStartDate || startDate;
 
-  for (let page = 0; page < clampedMaxPages; page++) {
-    const pageRows = await fetchSinglePage(
-      property.baseUrl,
-      property.pid,
-      dataset,
-      page,
-      authHeader,
-      forceRefresh
+  for (let startP = 0; startP < clampedMaxPages; startP += batchSize) {
+    const pageNums: number[] = [];
+    for (let k = startP; k < startP + batchSize && k < clampedMaxPages; k++) {
+      pageNums.push(k);
+    }
+
+    const batchResults = await Promise.all(
+      pageNums.map((pg) =>
+        fetchSinglePage(
+          property.baseUrl,
+          property.pid,
+          dataset,
+          pg,
+          authHeader,
+          forceRefresh && (pg < 10 || !effectiveStopStart)
+        )
+      )
     );
-    pagesFetched += 1;
 
-    if (pageRows.length === 0) {
-      break;
-    }
+    let reachedEnd = false;
+    for (let i = 0; i < batchResults.length; i++) {
+      const pageRows = batchResults[i];
+      pagesFetched += 1;
 
-    rawCollected.push(...pageRows);
+      if (pageRows.length === 0) {
+        reachedEnd = true;
+        break;
+      }
 
-    if (pageRows.length < PAGE_SIZE) {
-      break;
-    }
+      rawCollected.push(...pageRows);
 
-    if (effectiveStopStart && dataset !== "FullProductList") {
-      const normalizedPage = normalizeDatasetRows(dataset, pageRows);
-      const dates = normalizedPage
-        .map((r) => extractYmd(String(r[effectiveStopField] ?? "")))
-        .filter((d): d is string => Boolean(d));
-      if (dates.length > 0) {
-        const newestOnPage = dates.reduce((a, b) => (a > b ? a : b));
-        if (newestOnPage < effectiveStopStart) {
-          break;
+      if (pageRows.length < PAGE_SIZE) {
+        reachedEnd = true;
+        break;
+      }
+
+      if (effectiveStopStart && dataset !== "FullProductList") {
+        const normalizedPage = normalizeDatasetRows(dataset, pageRows);
+        const dates = normalizedPage
+          .map((r) => extractYmd(String(r[effectiveStopField] ?? "")))
+          .filter((d): d is string => Boolean(d));
+        if (dates.length > 0) {
+          const newestOnPage = dates.reduce((a, b) => (a > b ? a : b));
+          if (newestOnPage < effectiveStopStart) {
+            reachedEnd = true;
+            break;
+          }
         }
+      }
+
+      if (pageNums[i] === clampedMaxPages - 1) {
+        truncated = true;
       }
     }
 
-    if (page === clampedMaxPages - 1) {
-      truncated = true;
-    }
+    if (reachedEnd) break;
   }
 
   let normalized = normalizeDatasetRows(dataset, rawCollected);
@@ -361,7 +382,8 @@ async function fetchCombinedDataset(options: {
   } = options;
   const activeDateField =
     dateField || DATASET_DEFINITIONS[dataset].defaultDateField;
-  const lookupPages = Math.min(30, Math.max(6, maxPages));
+  const lookupPages = Math.min(48, Math.max(8, maxPages));
+  const dateBoundedDepth = startDate ? Math.max(maxPages, 48) : maxPages;
 
   if (dataset === "combined_ledger") {
     const useDateStop = activeDateField === "activity_date" ? startDate : undefined;
@@ -564,7 +586,7 @@ async function fetchCombinedDataset(options: {
           dateField: "chargedate",
           stopDateField: "created_day",
           stopStartDate: safeStopDate,
-          maxPages,
+          maxPages: dateBoundedDepth,
           forceRefresh,
         }),
         fetchRawDataset({
@@ -573,7 +595,7 @@ async function fetchCombinedDataset(options: {
           authHeader,
           startDate: safeStopDate,
           dateField: "date_day",
-          maxPages,
+          maxPages: dateBoundedDepth,
           forceRefresh,
         }),
         fetchRawDataset({
@@ -587,14 +609,16 @@ async function fetchCombinedDataset(options: {
           property,
           dataset: "reservationdetaileddb",
           authHeader,
-          maxPages: Math.min(4, lookupPages),
+          stopDateField: "created_day",
+          stopStartDate: safeStopDate ? addDaysYmd(safeStopDate, -90) : undefined,
+          maxPages: Math.min(20, lookupPages),
           forceRefresh: false,
         }),
         fetchRawDataset({
           property,
           dataset: "shift_activations",
           authHeader,
-          maxPages: Math.min(4, lookupPages),
+          maxPages: Math.min(8, lookupPages),
           forceRefresh: false,
         }),
         fetchProductSheetMapping(property.productSheetUrl, forceRefresh),
@@ -643,7 +667,9 @@ async function fetchCombinedDataset(options: {
           property,
           dataset: "reservationdetaileddb",
           authHeader,
-          maxPages: Math.max(lookupPages, 12),
+          stopDateField: "created_day",
+          stopStartDate: safeStopDate ? addDaysYmd(safeStopDate, -90) : undefined,
+          maxPages: Math.max(lookupPages, 20),
           forceRefresh,
         }),
         fetchRawDataset({
@@ -652,7 +678,7 @@ async function fetchCombinedDataset(options: {
           authHeader,
           stopDateField: "created_day",
           stopStartDate: safeStopDate ? addDaysYmd(safeStopDate, -30) : undefined,
-          maxPages,
+          maxPages: dateBoundedDepth,
           forceRefresh,
         }),
         fetchRawDataset({
@@ -661,7 +687,7 @@ async function fetchCombinedDataset(options: {
           authHeader,
           startDate: safeStopDate,
           dateField: "date_day",
-          maxPages,
+          maxPages: dateBoundedDepth,
           forceRefresh,
         }),
         fetchRawDataset({
@@ -725,7 +751,9 @@ async function fetchCombinedDataset(options: {
         property,
         dataset: "reservationdetaileddb",
         authHeader,
-        maxPages: Math.max(lookupPages, 12),
+        stopDateField: "created_day",
+        stopStartDate: targetDate ? addDaysYmd(targetDate, -90) : undefined,
+        maxPages: Math.max(lookupPages, 20),
         forceRefresh,
       }),
       fetchRawDataset({
@@ -734,7 +762,7 @@ async function fetchCombinedDataset(options: {
         authHeader,
         stopDateField: "created_day",
         stopStartDate: targetDate ? addDaysYmd(targetDate, -30) : undefined,
-        maxPages: Math.min(maxPages, 8),
+        maxPages: targetDate ? Math.max(maxPages, 36) : Math.min(maxPages, 12),
         forceRefresh: false,
       }),
     ]);
